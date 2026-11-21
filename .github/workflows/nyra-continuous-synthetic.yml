@@ -1,0 +1,52 @@
+name: Nyra continuous execution synthetic compatibility
+on:
+  push:
+    branches: ['prep/nyra-continuous-synthetic-20261121']
+    paths:
+      - 'ops/stage3g-continuous-synthetic/**'
+      - '.github/workflows/nyra-continuous-synthetic.yml'
+permissions:
+  contents: read
+jobs:
+  windows770-node2222:
+    if: github.repository == 'Noctua76/eliaskalyvas-website' && github.ref == 'refs/heads/prep/nyra-continuous-synthetic-20261121' && github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.22.0'
+      - name: Public locked dependencies, no lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Node22 signed synthetic commit checks, no PostgreSQL or network identity requests
+        shell: pwsh
+        run: |
+          if ((node --version) -cne 'v22.22.0') { throw 'EXACT_NODE_2222' }
+          node ./ops/stage3g-continuous-synthetic/test-committed-core.mjs ./ops/stage3g-continuous-synthetic/Verify-Committed-Core.synthetic.mjs "$pwd"
+          if ($LASTEXITCODE -ne 0) { throw 'SYNTHETIC_SIGNED_COMMIT_TEST_FAILED' }
+      - name: Native Windows PowerShell7.7.0 guards, argument and bounded process tests
+        shell: powershell
+        run: |
+          $Stage = Join-Path $env:RUNNER_TEMP ('nyra-pwsh770-' + [guid]::NewGuid().ToString('N'))
+          $Zip = $Stage + '.zip'
+          if ((Test-Path -LiteralPath $Stage) -or (Test-Path -LiteralPath $Zip)) { throw 'RUNTIME_STAGE_EXISTS' }
+          try {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip' -OutFile $Zip
+            if ((Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f') { throw 'OFFICIAL_RUNTIME_HASH_MISMATCH' }
+            Expand-Archive -LiteralPath $Zip -DestinationPath $Stage
+            $PW = Join-Path $Stage 'pwsh.exe'
+            $Module = Join-Path $pwd 'ops/stage3g-continuous-synthetic/NyraContinuousBudget.synthetic.psm1'
+            & $PW -NoLogo -NoProfile -NonInteractive -File ./ops/stage3g-continuous-synthetic/Test-ContinuousBudget.ps1 -ModulePath $Module
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_770_BUDGET_GUARDS_FAILED' }
+            & $PW -NoLogo -NoProfile -NonInteractive -File ./ops/stage3g-continuous-synthetic/Test-LocalProcessBoundary.ps1 -ModulePath $Module
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_770_PROCESS_BOUNDARY_FAILED' }
+          } finally {
+            if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
+            if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
+          }
+          if ((Test-Path -LiteralPath $Stage) -or (Test-Path -LiteralPath $Zip)) { throw 'PUBLIC_RUNTIME_CLEANUP_FAILED' }
+          Write-Host 'PUBLIC_RUNTIME_CLEANUP_PASS'
