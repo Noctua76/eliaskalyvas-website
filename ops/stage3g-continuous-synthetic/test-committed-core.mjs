@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-const {verifyCommittedInputs}=await import(pathToFileURL(process.argv[2]).href);
+const {verifyCommittedInputs,attestCommittedProof}=await import(pathToFileURL(process.argv[2]).href);
 const root=pathToFileURL(process.argv[3].replaceAll('\\','/')+'/');
 const {hashJSON}=await import(new URL('lib/publication/contract.mjs',root));
 const {signingKeySHA256}=await import(new URL('lib/publication/runtime/repository-policy.mjs',root));
@@ -40,4 +40,22 @@ await reject('tampered-signature',x=>{x.audit[0].ownerApproval.signature='invali
 await reject('changed-signed-payload',x=>{x.audit[0].ownerApproval.record.ownerId='1';x.state.approvalSHA256=hashJSON(x.audit[0].ownerApproval);x.audit[0].approvalSHA256=x.state.approvalSHA256;});
 await reject('signed-unexpected-fields',async x=>{const r=structuredClone(record);r.secret='synthetic-forbidden';x.audit[0].ownerApproval=await signer(r);x.state.approvalSHA256=hashJSON(x.audit[0].ownerApproval);x.audit[0].approvalSHA256=x.state.approvalSHA256;});
 assert.equal('privateKey' in ok,false);assert.equal(ok.authorizationConferred,false);
+const brokerKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+const brokerPublicJWK=await crypto.subtle.exportKey('jwk',brokerKeys.publicKey),brokerPrivateJWK=await crypto.subtle.exportKey('jwk',brokerKeys.privateKey);
+const brokerPublic={keyId:'synthetic-broker-key',publicKey:brokerPublicJWK},brokerPrivate={...brokerPublic,privateKey:brokerPrivateJWK};
+const scope={schema:'nyra.stage3g.g08-commit-attestation-scope.v1',kind:'g08-commit-attestation',approved:false,nonPublishing:true,signingOperations:1,hostWrites:0,maximumProtectedSeconds:900,sourceSHA:context.sourceSHA,treeSHA:context.treeSHA,resourceId:context.resourceId,targetSHA256:context.targetSHA256,reviewSHA256:context.reviewSHA256,sessionId:context.sessionId,ownerDecisionId:context.ownerDecisionId,notBefore:'2026-11-21T11:50:00Z',notAfter:'2026-11-21T12:05:00Z',renewalScopeSHA256:'4'.repeat(64),brokerKey:{id:brokerPublic.keyId,sha256:signingKeySHA256(brokerPublicJWK)}};
+const attContext={...context,protectedDeadline:scope.notAfter,renewalScopeSHA256:scope.renewalScopeSHA256,attestationScopeSHA256:'5'.repeat(64)};
+const attFixture={proof:{...ok,committedStateSHA256:'6'.repeat(64)},context:attContext,scope,scopeSHA256:attContext.attestationScopeSHA256,brokerPublic,brokerPrivate,now};
+const att=await attestCommittedProof(attFixture);assert.equal(att.signedCommitAttestationVerified,true);assert.equal(att.newSignerCreated,false);assert.equal('privateKey' in att,false);results.push('separately-scoped-existing-broker-commit-attestation');
+async function rejectAtt(name,modify){const x=structuredClone(attFixture);modify(x);await assert.rejects(attestCommittedProof(x));results.push(name);}
+await rejectAtt('attestation-wrong-scope-approval',x=>x.context.attestationScopeSHA256='0'.repeat(64));
+await rejectAtt('attestation-expired-original-window',x=>x.now=Date.parse(x.scope.notAfter));
+await rejectAtt('attestation-no-window-extension',x=>x.scope.notAfter='2026-11-21T12:06:00Z');
+await rejectAtt('attestation-no-longer-than-900',x=>x.scope.notBefore='2026-11-21T11:00:00Z');
+await rejectAtt('attestation-without-commit',x=>x.proof.committed=false);
+await rejectAtt('attestation-wrong-existing-signer',x=>x.scope.brokerKey.sha256='0'.repeat(64));
+await rejectAtt('attestation-no-new-signer-id',x=>x.brokerPrivate.keyId='other');
+await rejectAtt('attestation-missing-role-verification',x=>x.proof.roleLoginsVerified=false);
+await rejectAtt('attestation-no-source-substitution',x=>x.scope.sourceSHA='0'.repeat(40));
+await rejectAtt('attestation-no-private-public-key-export',x=>x.brokerPublic.publicKey.d='forbidden');
 console.log(JSON.stringify({marker:'SYNTHETIC_COMMITTED_SIGNATURE_TESTS_PASS',passed:results.length,failed:0,node:process.version,nativePostgreSQLInvoked:false,hostCalls:0,syntheticKeysOnly:true}));

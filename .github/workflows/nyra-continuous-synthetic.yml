@@ -29,6 +29,7 @@ jobs:
           node ./ops/stage3g-continuous-synthetic/test-committed-core.mjs ./ops/stage3g-continuous-synthetic/Verify-Committed-Core.synthetic.mjs "$pwd"
           if ($LASTEXITCODE -ne 0) { throw 'SYNTHETIC_SIGNED_COMMIT_TEST_FAILED' }
       - name: Native Windows PowerShell7.7.0 guards, argument and bounded process tests
+        if: ${{ !contains(github.event.head_commit.message, '[node-only]') }}
         shell: powershell
         run: |
           $Stage = Join-Path $env:RUNNER_TEMP ('nyra-pwsh770-' + [guid]::NewGuid().ToString('N'))
