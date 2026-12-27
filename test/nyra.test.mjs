@@ -327,6 +327,8 @@ test('editorial policy reaches research, writing and review without source quota
  for(const {payload}of s.requests){
   assert.match(payload.instructions,/ουσιαστικό ερώτημα και μια πρωτότυπη συντακτική θέση/);
   assert.match(payload.instructions,/χωρίς αριθμητικές ποσοστώσεις πηγών/);
+  assert.doesNotMatch(payload.instructions,/Η παρούσα ροή δεν κάνει αυτόνομη αναζήτηση/);
+  assert.match(payload.instructions,/Ο Ηλίας διατηρεί την τελική επιλογή και την επιβεβαίωση δικαιωμάτων/);
   assert.match(payload.instructions,/πρωτοτυπία, σύνθεση, σαφήνεια, αξιοπιστία, συνοχή και αξία/);
   assert.doesNotMatch(payload.instructions,/focus on two or three substantive primary sources|correction-check findings for each study|Για κάθε επιστημονική εργασία που στηρίζει ουσιώδη ισχυρισμό αναζήτησε/);
  }
