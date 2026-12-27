@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runEditorialWorkflow } from '../src/operations/nyra-workflow.mjs';
+import { runEditorialWorkflow, callAdmittedStep } from '../src/operations/nyra-workflow.mjs';
 
 const assignment = { topic: 'judgment', direction: 'original angle', language: 'gr', format: 'signal' };
 const research = { ticket: 'signed-1', assignment, evidence_ready: true };
@@ -66,4 +66,25 @@ test('fresh research keeps signed evidence and prioritizes exact research questi
   assert.ok(request.payload.research_focus.startsWith('Retrieve Plato 21d.'));
   assert.equal(request.payload.previous_ticket, research.ticket);
   assert.equal(s.requests.filter(x => x.path === '/evidence').length, 1);
+});
+const cooldown = (extra={}) => Object.assign(new Error('WORKER_COOLDOWN_REQUIRED'), {admission:{retry_after_seconds:80,operation_started:false,cost_reserved:false,seq:7,...extra}});
+test('only explicit unstarted and unreserved admission can wait and repeat the same sequence',async()=>{
+ const calls=[],waits=[],visible=[];let n=0;
+ const result=await callAdmittedStep({work:{id:'saved',seq:7},call:async(path,payload)=>{calls.push({path,payload});if(n++===0)throw cooldown();return {seq:8};},wait:async ms=>waits.push(ms),onWait:s=>visible.push(s)});
+ assert.deepEqual(result,{seq:8});assert.deepEqual(calls.map(c=>c.payload.seq),[7,7]);assert.deepEqual(waits,[80000]);assert.deepEqual(visible,[80,0]);
+});
+test('started, uncertain, malformed, stale and provider errors never enter an automatic retry',async()=>{
+ for(const failure of [new Error('PROVIDER_TIMEOUT'),new Error('INTERRUPTED_COST_UNKNOWN'),new Error('WORKER_COOLDOWN_REQUIRED'),cooldown({operation_started:true}),cooldown({cost_reserved:true}),cooldown({seq:8}),cooldown({retry_after_seconds:156}),cooldown({retry_after_seconds:1.5})]){
+  let calls=0,waits=0;
+  await assert.rejects(callAdmittedStep({work:{id:'saved',seq:7},call:async()=>{calls++;throw failure;},wait:async()=>waits++}),e=>e===failure);
+  assert.equal(calls,1);assert.equal(waits,0);
+ }
+});
+test('admission waits are bounded and a requested pause prevents provider re-entry',async()=>{
+ let calls=0,stopped=false;
+ assert.equal(await callAdmittedStep({work:{id:'saved',seq:7},call:async()=>{calls++;throw cooldown();},wait:async()=>{stopped=true;},stopped:()=>stopped}),null);
+ assert.equal(calls,1);
+ calls=0;let waits=0;
+ await assert.rejects(callAdmittedStep({work:{id:'saved',seq:7},call:async()=>{calls++;throw cooldown();},wait:async()=>waits++}),/WORKER_COOLDOWN_REQUIRED/);
+ assert.equal(calls,3);assert.equal(waits,2);
 });

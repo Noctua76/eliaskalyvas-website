@@ -1,11 +1,18 @@
 import {ownerEditedWork} from './owner-edit.mjs';
-import { createNyraHandler, assignmentPayload, seal, unseal, safeUrl, validateArticle } from './api.mjs';
+import { createNyraHandler, assignmentPayload, seal, unseal, safeUrl, validateArticle, researchActions } from './api.mjs';
 import { PROMPT_VERSION } from './instructions.mjs';
 import { MODELS, PRICE_DATE, usageCost, stageEstimate } from './costs.mjs';
 import { proposeTopics } from './proposals.mjs';
 import { emptyPresentation, validatePresentation, presentationStatus, presentationRightsTransition, TOPIC_LABELS, HASHTAG_LABELS } from './presentation.mjs';
 const fail = code => { throw new Error(code); };
 const terminal = new Set(['done','selection','paused','error']);
+// Supabase Free workers have a 150s total lifetime across multiple requests.
+// Admit a stage only while its full timeout plus finalization margin fits.
+const STAGE_WALL_MS = { research: 105000, proposals: 105000, draft: 110000, review: 90000, evidence: 25000 };
+export function workerCooldown(stage, ageMs) {
+  const age = Math.max(0, ageMs), duration = STAGE_WALL_MS[stage];
+  return duration && age + duration + 15000 >= 150000 ? Math.max(5, Math.ceil((150000 - age) / 1000) + 5) : 0;
+}
 export function publicWork(work, steps = []) {
   const clean = value => Array.isArray(value) ? value.map(clean) : value && typeof value==='object' ? Object.fromEntries(Object.entries(value).filter(([k])=>!['ticket','owner_id'].includes(k)).map(([k,v])=>[k,clean(v)])) : value;
   const result = clean(work);
@@ -51,7 +58,7 @@ export function advanceState(state, stage, data, autoRepairs) {
   }
   return s;
 }
-export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetch,now=Date.now,allowOwnerEditing=false }) {
+export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetch,now=Date.now,workerStartedAt=null,allowOwnerEditing=false }) {
   const core = createNyraHandler({db,env,fetcher,sourceFetcher,now});
   const checked = async promise => {const r=await promise;if(r.error) fail('STORAGE_UNAVAILABLE');return r.data;};
   const getWork = async(id,owner)=> {if(!/^[\da-f-]{36}$/.test(id)) fail('NOT_FOUND');const w=await checked(db.from('nyra_work').select('*').eq('id',id).eq('owner_id',owner).maybeSingle());if(!w)fail('NOT_FOUND');return w;};
@@ -149,6 +156,11 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
       if(b.seq!==work.seq) return reply(await withSteps(work)); // replay after a lost response is read-only
       if(terminal.has(work.state.stage))fail('WORK_PAUSED_OR_DONE');
       if(env.NYRA_ENABLED!=='true'||!env.OPENAI_API_KEY)fail('NYRA_NOT_CONFIGURED');
+      if(work.active_seq!==null)fail('WORK_BUSY');
+      const retryAfter=Number.isFinite(workerStartedAt)?workerCooldown(work.state.stage,now()-workerStartedAt):0;
+      // This response precedes reservation, state mutation and provider entry.
+      // It is the only response the client may automatically wait/re-admit.
+      if(retryAfter) return reply({error:'WORKER_COOLDOWN_REQUIRED',retry_after_seconds:retryAfter,operation_started:false,cost_reserved:false,seq:work.seq},409);
       const stage=work.state.stage,reserve=stageEstimate(work.model,stage,work.state);
       const begin=await checked(db.rpc('nyra_begin_step',{p_id:work.id,p_owner:owner,p_seq:work.seq,p_stage:stage,p_reserve:reserve}));
       if(begin!=='OK')fail(begin);
@@ -173,8 +185,13 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           let ticket;
           if(work.state.research?.ticket) {
             // Renew only a server-persisted, signature-verified packet after owner/MFA authorization.
-            const packet=await unseal(work.state.research.ticket,env.OPENAI_API_KEY,owner,0,['nyra-core-0.6','nyra-core-0.7']);
-            ticket=await seal({...packet,prompt_version:PROMPT_VERSION,model:work.model,expires_at:now()+30*60000},env.OPENAI_API_KEY);
+            const packet=await unseal(work.state.research.ticket,env.OPENAI_API_KEY,owner,0,['nyra-core-0.6','nyra-core-0.7','nyra-core-0.8']);
+            // Legacy packets omitted action provenance, while the managed DB
+            // retained it. Hydrate only the same research identity after auth
+            // and signature verification; never accept client-supplied logs.
+            if(work.state.research.research_id!==packet.research_id)fail('RESEARCH_EXPIRED_OR_INVALID');
+            const actions=packet.research_actions||researchActions(work.state.research.calls);
+            ticket=await seal({...packet,research_actions:actions,prompt_version:PROMPT_VERSION,model:work.model,expires_at:now()+30*60000},env.OPENAI_API_KEY);
           }
           const payload=stage==='research'?{...work.state.assignment,research_focus:work.state.research_focus||'',...(ticket?{previous_ticket:ticket}:{})}:stage==='draft'?{ticket,editorial_feedback:work.state.feedback||'',revision_note:work.state.revision_note||'',...(work.state.previous_article?{previous_article:work.state.previous_article}:{})}:stage==='review'?{ticket,article:work.state.drafts.at(-1).article}:{ticket};
           const url=new URL(req.url);url.pathname=url.pathname.replace(/\/nyra-api.*$/,'/nyra-api/'+stage);

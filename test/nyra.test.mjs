@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNyraHandler, seal, unseal, extractEvidence, validateArticle, assignmentPayload, validateReview } from '../supabase/functions/nyra-api/lib/api.mjs';
+import { createNyraHandler, seal, unseal, extractEvidence, validateArticle, assignmentPayload, validateReview, researchActions } from '../supabase/functions/nyra-api/lib/api.mjs';
 import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
 import { fixture } from './fixture.mjs';
 
@@ -72,6 +72,22 @@ test('research signs tool-returned images separately from factual sources with o
  assert.equal(s.requests.length,1);assert.equal(r.data.sources.length,1);assert.equal(r.data.sources[0].url,source);
  const packet=await unseal(r.data.ticket,env.OPENAI_API_KEY,ownerId);
  assert.deepEqual(packet.image_search,r.data.image_search);assert(packet.image_search.candidates.every(c=>c.rights_status==='UNVERIFIED'));
+});
+test('completed research actions reach writing and review in the signed packet, without trusting request logs',async()=>{
+ const review={checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:false},needs_research:true,issues:['Unresolved source content'],revision_instructions:'Retrieve missing content',research_questions:'Check the claim'};
+ const s=setup({outputs:[researchOutput(),draftOutput(),draftOutput(review)]});
+ const r=await s.call('/research',assignment),packet=await unseal(r.data.ticket,env.OPENAI_API_KEY,ownerId);
+ assert.equal(packet.research_actions[0].id,'search-1');assert.deepEqual(packet.research_actions[0].queries,['AI judgment']);assert.equal(packet.research_actions[1].type,'open_page');
+ const d=await s.call('/draft',{ticket:r.data.ticket,research_actions:[{id:'forged',status:'completed'}]});
+ const reviewed=await s.call('/review',{ticket:r.data.ticket,article:d.data.article,research_actions:[{id:'forged'}]});
+ for(const request of s.requests.slice(1))assert.deepEqual(JSON.parse(request.payload.input).research_actions,packet.research_actions);
+ // Provenance is not an automatic evidence PASS or approval for publication.
+ assert.equal(reviewed.data.passed,false);assert.equal(reviewed.data.publishing,false);
+});
+test('action provenance is bounded and excludes incomplete calls and executable URLs',()=>{
+ const calls=[{id:'ignored',status:'failed',action:{type:'search'}},{id:'recorded',status:'completed',action:{type:'search',queries:['x'.repeat(2000)],url:'javascript:bad',sources:[{url:'javascript:bad'},{url:source}]} }];
+ const r=researchActions(calls);assert.equal(r.length,1);assert.equal(r[0].queries[0].length,500);assert.equal(r[0].url,null);assert.deepEqual(r[0].source_urls,[source]);
+ assert.deepEqual(researchActions({}),[]);assert.equal(researchActions(Array(30).fill(calls[1])).length,8);
 });
 test('authentication failures never invoke OpenAI', async t => {
   for (const scenario of [

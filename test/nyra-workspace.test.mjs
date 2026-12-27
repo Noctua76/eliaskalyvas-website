@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fixture } from './fixture.mjs';
-import { createWorkspaceHandler, advanceState, publicWork } from '../supabase/functions/nyra-api/lib/workspace.mjs';
+import { createWorkspaceHandler, advanceState, publicWork, workerCooldown } from '../supabase/functions/nyra-api/lib/workspace.mjs';
 import { usageCost, stageEstimate } from '../supabase/functions/nyra-api/lib/costs.mjs';
 import { validateProposals } from '../supabase/functions/nyra-api/lib/proposals.mjs';
+import { seal, unseal } from '../supabase/functions/nyra-api/lib/api.mjs';
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';
@@ -13,18 +14,41 @@ const env={NYRA_ENABLED:'true',OPENAI_API_KEY:'not-real',NYRA_MODEL:'gpt-6-astra
 const report={id:'research',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:[{url:source}]}},{type:'message',content:[{type:'output_text',text:'Source findings',annotations:[{type:'url_citation',url:source}]}]}]};
 const article={title:'An article',summary:'Summary',thesis:'Thesis',original_contribution:'Contribution',counterargument:'Counterargument',paragraphs:[{text:'word '.repeat(600).trim(),source_urls:[source],evidence_ids:[]}],uncertainties:[],editor_note:'Note'};
 const output=(value,id='output')=>({id,status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
-async function setup(outputs=[]) {
+async function setup(outputs=[],handlerOptions={}) {
  const f=await fixture();
  await f.pg.exec(await readFile(new URL('../supabase/migrations/20261022073258_nyra_persistent_editorial_workspace.sql',import.meta.url),'utf8'));
  await f.pg.exec(await readFile(new URL('../supabase/migrations/20261022082003_nyra_article_presentation.sql',import.meta.url),'utf8'));
  await f.pg.exec(`insert into auth.users(id) values ('${owner}'),('${other}');insert into website_owners(user_id) values('${owner}'),('${other}');`);
  f.users.set(token,{id:owner});
  const requests=[];
- const handler=createWorkspaceHandler({db:f.db,env,sourceFetcher:async()=>new Response('Source content '.repeat(100),{headers:{'content-type':'text/plain'}}),fetcher:async(url,init)=>{requests.push(JSON.parse(init.body));const r=outputs.shift();if(r instanceof Error)throw r;return r instanceof Response?r:Response.json(r);}});
+ const makeHandler=extra=>createWorkspaceHandler({db:f.db,env,sourceFetcher:async()=>new Response('Source content '.repeat(100),{headers:{'content-type':'text/plain'}}),fetcher:async(url,init)=>{requests.push(JSON.parse(init.body));const r=outputs.shift();if(r instanceof Error)throw r;return r instanceof Response?r:Response.json(r);},...handlerOptions,...extra});
+ let handler=makeHandler({});
  const call=async(path,body,headers={})=>{const response=await handler(new Request('https://example.supabase.co/functions/v1/nyra-api'+path,{method:body===undefined?'GET':'POST',headers:{Origin:'https://eliaskalyvas.gr',Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body)}));return {status:response.status,data:await response.json()};};
  const create=async(extra={})=>(await call('/work',{...assignment,model:'gpt-6.1-sol',budget:3,auto_repairs:false,...extra})).data;
- return {...f,requests,call,create};
+ return {...f,requests,call,create,rotateWorker:start=>{handler=makeHandler({workerStartedAt:start});}};
 }
+test('hosted worker admission includes the full stage timeout and finalization margin',()=>{
+ assert.equal(workerCooldown('draft',24999),0);assert.equal(workerCooldown('draft',25000),130);
+ assert.equal(workerCooldown('research',29999),0);assert.equal(workerCooldown('research',30000),125);
+ assert.equal(workerCooldown('review',44999),0);assert.equal(workerCooldown('review',45000),110);
+ assert.equal(workerCooldown('evidence',109999),0);assert.equal(workerCooldown('evidence',110000),45);
+ assert.equal(workerCooldown('draft',151000),5);assert.equal(workerCooldown('draft',-100),0);
+});
+test('worker cooldown precedes any reservation; fresh-isolate continuation preserves sequence and costs',async()=>{
+ const started=Date.now();let clock=started;
+ const s=await setup([report,output(article)],{workerStartedAt:started,now:()=>clock});try{
+  let w=await s.create();w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+  clock+=71000;w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+  const before=structuredClone(w),denied=await s.call('/work/'+w.id+'/step',{seq:w.seq});
+  assert.equal(denied.status,409);assert.equal(denied.data.operation_started,false);assert.equal(denied.data.cost_reserved,false);assert.equal(s.requests.length,1);
+  const after=(await s.call('/work/'+w.id)).data;
+  assert.equal(after.seq,before.seq);assert.equal(after.spent,before.spent);assert.equal(after.steps.length,before.steps.length);assert.equal(after.active_seq,null);
+  s.rotateWorker(clock);w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+  assert.equal(w.state.stage,'review');assert.equal(s.requests.length,2);
+  // An old/stale sequence is read-only even on an exhausted worker.
+  clock+=150000;assert.equal((await s.call('/work/'+w.id+'/step',{seq:0})).data.seq,w.seq);assert.equal(s.requests.length,2);
+ }finally{await s.pg.close();}
+});
 test('costs count cached reads/writes, output (already includes reasoning) and tools once',()=>{
  const c=usageCost('gpt-6-astra',{usage:{input_tokens:10000,input_tokens_details:{cached_tokens:2000,cache_write_tokens:3000},output_tokens:1000,output_tokens_details:{reasoning_tokens:400}},output:[{type:'web_search_call'}]});
  assert.equal(c.usd,.1495);assert.equal(c.reasoning_tokens,400);
@@ -115,6 +139,25 @@ test('changing model after saved research renews its signed packet without rerun
  w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
  assert.equal(w.state.stage,'review');assert.equal(w.state.drafts[0].run.model,'gpt-6-astra');assert.equal(s.requests.length,2);
  assert.equal(s.requests[0].model,'gpt-6.1-sol');assert.equal(s.requests[1].model,'gpt-6-astra');
+ }finally{await s.pg.close();}
+});
+test('legacy action hydration is restricted to the same authenticated and signature-verified research identity',async()=>{
+ const s=await setup([report,output(article),report]);try{
+  let w=await s.create();w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+  const {data:stored}=await s.db.from('nyra_work').select('*').eq('id',w.id).maybeSingle();
+  const packet=await unseal(stored.state.research.ticket,env.OPENAI_API_KEY,owner);
+  delete packet.research_actions;
+  stored.state.research.ticket=await seal(packet,env.OPENAI_API_KEY);
+  await s.db.from('nyra_work').update({state:stored.state}).eq('id',w.id);
+  w=(await s.call('/work/'+w.id+'/step',{seq:w.seq,research_actions:[{id:'forged'}]})).data;
+  w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+  assert.equal(JSON.parse(s.requests[1].input).research_actions[0].id,'search');
+  const bad=await s.create();const researched=(await s.call('/work/'+bad.id+'/step',{seq:0})).data;
+  const {data:badStored}=await s.db.from('nyra_work').select('*').eq('id',bad.id).maybeSingle();
+  badStored.state.research.research_id='another-research';
+  await s.db.from('nyra_work').update({state:badStored.state}).eq('id',bad.id);
+  const denied=(await s.call('/work/'+bad.id+'/step',{seq:researched.seq})).data;
+  assert.equal(denied.state.error,'RESEARCH_EXPIRED_OR_INVALID');assert.equal(s.requests.length,3);assert.equal(Number(denied.steps.at(-1).cost),0);
  }finally{await s.pg.close();}
 });
 test('owner can save presentation without a paid call; metadata persists per selected article version',async()=>{
