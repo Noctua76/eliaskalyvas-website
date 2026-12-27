@@ -65,7 +65,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
     const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
     try {
       const path=new URL(req.url).pathname.replace(/^.*\/nyra-api/,'').replace(/\/$/,'');
-      if(path==='/status'&&req.method==='GET') return reply({...await authResponse.json(),prompt_version:PROMPT_VERSION,model:'gpt-6.1-sol',models:MODELS,price_date:PRICE_DATE,persistence:'database',budget_control:'estimated_preflight',topic_labels:TOPIC_LABELS,hashtag_labels:HASHTAG_LABELS,presentation_editing:true,owner_content_editing:allowOwnerEditing===true,publishing:false});
+      if(path==='/status'&&req.method==='GET') return reply({...await authResponse.json(),prompt_version:PROMPT_VERSION,model:'gpt-6.1-sol',models:MODELS,price_date:PRICE_DATE,persistence:'database',budget_control:'estimated_preflight',topic_labels:TOPIC_LABELS,hashtag_labels:HASHTAG_LABELS,presentation_editing:true,image_search:true,owner_content_editing:allowOwnerEditing===true,publishing:false});
       const {data:user}=await db.auth.getUser(req.headers.get('authorization').slice(7));
       if(!user?.user?.id) fail('UNAUTHORIZED');const owner=user.user.id;
       let b={};
@@ -173,7 +173,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           let ticket;
           if(work.state.research?.ticket) {
             // Renew only a server-persisted, signature-verified packet after owner/MFA authorization.
-            const packet=await unseal(work.state.research.ticket,env.OPENAI_API_KEY,owner,0,['nyra-core-0.6']);
+            const packet=await unseal(work.state.research.ticket,env.OPENAI_API_KEY,owner,0,['nyra-core-0.6','nyra-core-0.7']);
             ticket=await seal({...packet,prompt_version:PROMPT_VERSION,model:work.model,expires_at:now()+30*60000},env.OPENAI_API_KEY);
           }
           const payload=stage==='research'?{...work.state.assignment,research_focus:work.state.research_focus||'',...(ticket?{previous_ticket:ticket}:{})}:stage==='draft'?{ticket,editorial_feedback:work.state.feedback||'',revision_note:work.state.revision_note||'',...(work.state.previous_article?{previous_article:work.state.previous_article}:{})}:stage==='review'?{ticket,article:work.state.drafts.at(-1).article}:{ticket};

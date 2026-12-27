@@ -58,10 +58,20 @@ test('Nyra research and draft use owner/MFA auth and return traceable, unpublish
   assert.ok(s.tokens.every(t => t === jwt()));
   assert.ok(s.requests.every(r => r.url === 'https://api.openai.com/v1/responses' && r.payload.store === false));
   assert.equal(s.requests[0].payload.tool_choice, 'required');
-  assert.deepEqual(s.requests[0].payload.tools, [{ type: 'web_search' }]);
+  assert.deepEqual(s.requests[0].payload.tools, [{ type: 'web_search', search_content_types: ['text', 'image'], image_settings: { max_results: 3, caption: true } }]);
+  assert.deepEqual(s.requests[0].payload.include, ['web_search_call.action.sources', 'web_search_call.results']);
   assert.equal(s.requests[1].payload.tools, undefined);
   assert.equal(s.requests[1].payload.text.format.strict, true);
   assert.equal(s.rpcs[0].name, 'website_rate_check');
+});
+test('research signs tool-returned images separately from factual sources with one metered model request', async () => {
+ const output=researchOutput();
+ output.output[0].results=Array.from({length:3},(_,i)=>({type:'image_result',image_url:`https://images.example.org/${i}.jpg`,source_website_url:`https://example.org/photo/${i}`,caption:`Cover ${i}`}));
+ const s=setup({outputs:[output]});const r=await s.call('/research',assignment);
+ assert.equal(r.response.status,200);assert.equal(r.data.image_search.returned,3);
+ assert.equal(s.requests.length,1);assert.equal(r.data.sources.length,1);assert.equal(r.data.sources[0].url,source);
+ const packet=await unseal(r.data.ticket,env.OPENAI_API_KEY,ownerId);
+ assert.deepEqual(packet.image_search,r.data.image_search);assert(packet.image_search.candidates.every(c=>c.rights_status==='UNVERIFIED'));
 });
 test('authentication failures never invoke OpenAI', async t => {
   for (const scenario of [

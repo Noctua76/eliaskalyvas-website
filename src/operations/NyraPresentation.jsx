@@ -1,12 +1,16 @@
 import React, {useEffect,useState} from 'react';
 import {emptyPresentation as base,imageUrl} from '../../supabase/functions/nyra-api/lib/presentation.mjs';
+import {stageImageCover} from '../../supabase/functions/nyra-api/lib/image-search.mjs';
+import NyraImageCandidates from './NyraImageCandidates.jsx';
 export default function NyraPresentation({gr,workId,draft,index,busy,status,onSave}){
  const [value,setValue]=useState(()=>({...base(draft.article),...draft.presentation}));
  const [tags,setTags]=useState(value.tags.join(', ')),[hashtags,setHashtags]=useState(value.hashtags.join(' ')),[message,setMessage]=useState(''),[preview,setPreview]=useState(false);
+ const [imageDetails,setImageDetails]=useState(false);
  useEffect(()=>{const next={...base(draft.article),...draft.presentation};setValue(next);setTags(next.tags.join(', '));setHashtags(next.hashtags.join(' '));setPreview(false);},[workId,draft.run.id,draft.presentation?.revision]);
- useEffect(()=>setMessage(''),[workId,draft.run.id]);
+ useEffect(()=>{setMessage('');setImageDetails(false);},[workId,draft.run.id]);
  const set=(key,v)=>{setValue(p=>({...p,[key]:v}));setMessage('');};
  const cover=(key,v)=>{setValue(p=>({...p,cover:{...p.cover,[key]:v,...(key==='rights_confirmed'?{}:{rights_confirmed:false})}}));setPreview(false);setMessage('');};
+ const chooseImage=c=>{setValue(p=>({...p,cover:stageImageCover(c)}));setPreview(false);setImageDetails(true);setMessage(gr?'Η εικόνα επιλέχθηκε τοπικά. Έλεγξε τα δικαιώματα, συμπλήρωσε αναφορά και εναλλακτικό κείμενο και αποθήκευσε την παρουσίαση.':'Image selected locally. Review rights, complete attribution and alternative text, then save the presentation.');};
  const tagList=tags.split(',').map(s=>s.trim()).filter(Boolean),hashList=hashtags.split(/[\s,]+/u).filter(Boolean);
  const lang=draft.assignment.language,topics=status?.topic_labels?.[lang]||[],suggestions=status?.hashtag_labels?.[lang]||[];
  function addTag(t){if(!tagList.includes(t))setTags([...tagList,t].join(', '));}
@@ -29,8 +33,9 @@ export default function NyraPresentation({gr,workId,draft,index,busy,status,onSa
    {textField('share_text',gr?'Κείμενο κοινοποίησης (χωρίς hashtags ή δημόσιο σύνδεσμο)':'Share text (without hashtags or a public link)',2000,4)}
    <button type="button" onClick={copy}>{gr?'Αντιγραφή κειμένου και hashtags':'Copy text and hashtags'}</button>
    {textField('image_brief',gr?'Περιγραφή αντιπροσωπευτικής εικόνας / όροι αναζήτησης':'Representative image brief / search terms',1500,3)}
-   <details><summary>{gr?'Εικόνα, πηγή και δικαίωμα χρήσης':'Image, source and permission to use'}</summary>
-    <p>{gr?'Στο παρόν στάδιο συμπληρώνεις την εικόνα χειροκίνητα. Δεν γίνεται αυτόματη αναζήτηση, λήψη ή επαλήθευση άδειας. Η επιβεβαίωση παρακάτω καταγράφει τον δικό σου έλεγχο.':'Images are entered manually at this stage. There is no automatic search, download or license verification. The confirmation below records your own review.'}</p>
+   <NyraImageCandidates gr={gr} search={draft.research?.image_search} identity={workId+':'+draft.run.id} selectedURL={value.cover.image_url} onSelect={chooseImage} />
+   <details open={imageDetails} onToggle={e=>setImageDetails(e.currentTarget.open)}><summary>{gr?'Εικόνα, πηγή και δικαίωμα χρήσης':'Image, source and permission to use'}</summary>
+    <p>{gr?'Επίλεξε μία από τις εικόνες της αναζήτησης ή συμπλήρωσε εικόνα από δική σου πηγή. Η επιλογή δεν πιστοποιεί άδεια χρήσης και δεν αποθηκεύει το αρχείο. Η επιβεβαίωση παρακάτω καταγράφει τον δικό σου έλεγχο.':'Choose one search result or enter an image from your own source. Selection does not verify a license or store the image file. The confirmation below records your own review.'}</p>
     <div className="nyra-fields">
      {imageField('image_url',gr?'Σύνδεσμος εικόνας (HTTPS)':'Image URL (HTTPS)')}
      {imageField('source_url',gr?'Αρχική σελίδα πηγής':'Original source page')}

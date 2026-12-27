@@ -44,7 +44,7 @@ test('only the managed server can renew a stored v0.6 ticket; public unseal rema
  await assert.rejects(unseal(ticket,'test-secret',owner,1));
  assert.equal((await unseal(ticket,'test-secret',owner,0,['nyra-core-0.6'])).prompt_version,'nyra-core-0.6');
  await assert.rejects(unseal(ticket,'test-secret',other,0,['nyra-core-0.6']));
- assert.equal(PROMPT_VERSION,'nyra-core-0.7');
+ assert.equal(PROMPT_VERSION,'nyra-core-0.8');
 });
 
 test('Every image/rights identity change clears confirmation even with a same-mutation confirmation intent',()=>{
