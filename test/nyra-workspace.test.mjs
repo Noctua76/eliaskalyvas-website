@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fixture } from './fixture.mjs';
-import { createWorkspaceHandler, advanceState, publicWork, workerCooldown } from '../supabase/functions/nyra-api/lib/workspace.mjs';
+import { createWorkspaceHandler, advanceState, publicWork, workerCooldown, canReassessEditorialPolicy } from '../supabase/functions/nyra-api/lib/workspace.mjs';
 import { usageCost, stageEstimate } from '../supabase/functions/nyra-api/lib/costs.mjs';
 import { validateProposals } from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import { seal, unseal } from '../supabase/functions/nyra-api/lib/api.mjs';
+import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';
@@ -170,4 +171,85 @@ test('owner can save presentation without a paid call; metadata persists per sel
  assert.equal((await s.call('/work/'+w.id+'/presentation',{version:0,expected_revision:0,presentation:p})).data.error,'STALE_PRESENTATION');
  assert.equal((await s.call('/work/'+w.id)).data.state.drafts[0].presentation.share_text,p.share_text);
  }finally{await s.pg.close();}
+});
+
+// A legacy, failed review must not silently resume its obsolete research plan.
+async function pausedLegacyDraft() {
+ const outputs=[new Error('lost provider response'),report];
+ const s=await setup(outputs);
+ let w=await s.create();w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+ w=(await s.call('/work/'+w.id+'/settings',{model:w.model,budget:3,auto_repairs:false,resume:true})).data;
+ for(let i=0;i<2;i++)w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+ const evidenceId=w.state.research.source_records[0].excerpts[0].id;
+ const supported={...article,paragraphs:[{...article.paragraphs[0],evidence_ids:[evidenceId]}]};
+ const failed={checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:false},needs_research:true,issues:['General correction-history check requested'],revision_instructions:'Check all versions',research_questions:'Search again'};
+ outputs.push(output(supported,'saved-draft'),output(failed,'legacy-review'));
+ for(let i=0;i<2;i++)w=(await s.call('/work/'+w.id+'/step',{seq:w.seq})).data;
+ const row=(await s.db.from('nyra_work').select('*').eq('id',w.id).single()).data;
+ row.state.cycle=2; // The live first essay has already consumed its two repair cycles.
+ const packet=await unseal(row.state.research.ticket,env.OPENAI_API_KEY,owner,0);
+ const ticket=await seal({...packet,prompt_version:'nyra-core-0.9'},env.OPENAI_API_KEY);
+ row.state.research.ticket=ticket;row.state.drafts[0].research.ticket=ticket;
+ row.state.drafts[0].automatic_review.run.prompt_version='nyra-core-0.9';
+ for(const review of [...row.state.reviews,...row.state.drafts[0].review_history])review.run.prompt_version='nyra-core-0.9';
+ await s.db.from('nyra_work').update({state:row.state}).eq('id',w.id);
+ w=(await s.call('/work/'+w.id)).data;
+ return {...s,outputs,work:w,reassessment:{seq:w.seq,draft_id:'saved-draft',prompt_version:PROMPT_VERSION}};
+}
+test('policy reassessment reviews the same saved draft once, preserving unknown costs, versions, history and repair cap',async()=>{
+ const s=await pausedLegacyDraft();try{
+  const before=s.work,requests=s.requests.length;
+  assert.equal(before.can_reassess_editorial_policy,true);assert.equal(before.steps[0].status,'unknown_cost');
+  const resume=await s.call('/work/'+before.id+'/settings',{model:before.model,budget:3,auto_repairs:false,resume:true});
+  assert.equal(resume.data.error,'EDITORIAL_REASSESSMENT_REQUIRED');assert.equal(s.requests.length,requests);
+  const queued=(await s.call('/work/'+before.id+'/reassess',s.reassessment)).data;
+  assert.equal(queued.id,before.id);assert.equal(queued.state.stage,'review');assert.equal(queued.seq,before.seq);assert.equal(queued.spent,before.spent);assert.equal(queued.active_seq,null);
+  assert.deepEqual(queued.steps,before.steps);assert.deepEqual(queued.state.drafts,before.state.drafts);assert.deepEqual(queued.state.reviews,before.state.reviews);assert.equal(queued.state.cycle,2);assert.equal(s.requests.length,requests);
+  assert.equal(queued.state.policy_reassessments.length,1);assert.equal(queued.can_reassess_editorial_policy,false);
+  s.outputs.push(output({checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:true},needs_research:false,issues:[],revision_instructions:'',research_questions:''},'new-policy-review'));
+  const done=(await s.call('/work/'+before.id+'/step',{seq:queued.seq})).data;
+  assert.equal(done.state.stage,'done');assert.equal(done.state.cycle,2);assert.equal(done.state.drafts.length,1);
+  assert.equal(done.state.drafts[0].automatic_review.passed,true);assert.equal(done.state.drafts[0].automatic_review.approval,'human_required');assert.equal(done.state.drafts[0].automatic_review.publishing,false);
+  assert.deepEqual(done.state.drafts[0].article.paragraphs,before.state.drafts[0].article.paragraphs);
+  assert.deepEqual(done.steps[0],before.steps[0]);assert.deepEqual(done.steps.slice(0,-1),before.steps);
+  assert.equal(done.state.reviews.length,before.state.reviews.length+1);assert.deepEqual(done.state.reviews[0],before.state.reviews[0]);
+  assert.equal(s.requests.length,requests+1);assert.equal(JSON.parse(s.requests.at(-1).input).task,'review_article');assert.equal(s.requests.at(-1).tools,undefined);
+  assert.equal((await s.call('/work/'+before.id+'/step',{seq:queued.seq})).data.seq,done.seq);
+  assert.equal((await s.call('/work/'+before.id+'/reassess',{...s.reassessment,seq:done.seq})).data.error,'EDITORIAL_REASSESSMENT_UNAVAILABLE');assert.equal(s.requests.length,requests+1);
+ }finally{await s.pg.close();}
+});
+test('same-work reassessment rejects stale/version-substituted/foreign requests and concurrent duplicate admission',async()=>{
+ const s=await pausedLegacyDraft();try{
+  const w=s.work,path='/work/'+w.id+'/reassess',before=s.requests.length;
+  for(const payload of [{...s.reassessment,seq:w.seq-1},{...s.reassessment,draft_id:'another-draft'},{...s.reassessment,prompt_version:'nyra-core-0.8'}])assert.equal((await s.call(path,payload)).data.error,'STALE_EDITORIAL_VERSION');
+  assert.equal((await s.call(path,s.reassessment,{Authorization:''})).status,401);
+  assert.equal((await s.call(path,s.reassessment,{Origin:'https://evil.test'})).status,403);
+  s.users.set(token,{id:other});assert.equal((await s.call(path,s.reassessment)).status,404);s.users.set(token,{id:owner});
+  const results=await Promise.all([s.call(path,s.reassessment),s.call(path,s.reassessment)]);
+  assert.equal(results.filter(r=>r.status===200).length,1);assert.equal(s.requests.length,before);
+  const after=(await s.call('/work/'+w.id)).data;assert.equal(after.state.policy_reassessments.length,1);assert.deepEqual(after.steps,w.steps);
+ }finally{await s.pg.close();}
+});
+test('a requeued policy review still needs budget admission and never replays an unknown provider result',async()=>{
+ const s=await pausedLegacyDraft();try{
+  const w=s.work,before=s.requests.length;
+  await s.call('/work/'+w.id+'/settings',{model:w.model,budget:Number(w.spent),auto_repairs:false,resume:false});
+  const queued=(await s.call('/work/'+w.id+'/reassess',s.reassessment)).data;
+  assert.equal((await s.call('/work/'+w.id+'/step',{seq:queued.seq})).data.error,'BUDGET_EXCEEDED');
+  let after=(await s.call('/work/'+w.id)).data;assert.equal(after.seq,w.seq);assert.equal(after.spent,w.spent);assert.deepEqual(after.steps,w.steps);assert.equal(s.requests.length,before);
+  await s.call('/work/'+w.id+'/settings',{model:w.model,budget:3,auto_repairs:false,resume:false});
+  s.outputs.push(new Error('review response lost'));
+  after=(await s.call('/work/'+w.id+'/step',{seq:queued.seq})).data;
+  assert.equal(after.state.stage,'error');assert.equal(after.steps.at(-1).status,'unknown_cost');
+  const reserved=after.spent;
+  assert.equal((await s.call('/work/'+w.id+'/reassess',{...s.reassessment,seq:after.seq})).data.error,'EDITORIAL_REASSESSMENT_UNAVAILABLE');
+  assert.equal((await s.call('/work/'+w.id+'/step',{seq:queued.seq})).data.spent,reserved);assert.equal(s.requests.length,before+1);
+ }finally{await s.pg.close();}
+});
+test('policy reassessment is unavailable for accepted, current-policy, imported, mismatched-research or already reassessed drafts',()=>{
+ const draft={run:{id:'draft',research_id:'research'},automatic_review:{passed:false,run:{prompt_version:'nyra-core-0.8',research_id:'research'}}};
+ const work={active_seq:null,state:{stage:'paused',research:{research_id:'research'},drafts:[draft]}};
+ assert.equal(canReassessEditorialPolicy(work),true);
+ const changes=[w=>{w.active_seq=4;},w=>{w.state.imported=true;},w=>{w.state.stage='error';},w=>{w.state.drafts[0].automatic_review.passed=true;},w=>{w.state.drafts[0].automatic_review.run.prompt_version=PROMPT_VERSION;},w=>{w.state.research.research_id='different';},w=>{w.state.policy_reassessments=[{to_prompt:PROMPT_VERSION,draft_id:'draft'}];}];
+ for(const change of changes){const changed=structuredClone(work);change(changed);assert.equal(canReassessEditorialPolicy(changed),false);}
 });
