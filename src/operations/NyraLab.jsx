@@ -3,6 +3,7 @@ import { operationsConfig } from './config.js';
 import './nyra-lab.css';
 import NyraFinalPublication from './NyraFinalPublication.jsx';
 import NyraPresentation from './NyraPresentation.jsx';
+import { callAdmittedStep } from './nyra-workflow.mjs';
 const MODELS=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
 const names={'gpt-6.1-sol':'GPT-6.1 Sol','gpt-6-astra':'GPT-6 Astra','gpt-6-luna':'GPT-6 Luna'};
 const usd=n=>'$'+Number(n||0).toFixed(4);
@@ -28,6 +29,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
   const [topic,setTopic]=useState(''),[direction,setDirection]=useState(''),[language,setLanguage]=useState(gr?'gr':'en'),[format,setFormat]=useState('signal');
   const [model,setModel]=useState('gpt-6.1-sol'),[budget,setBudget]=useState('3'),[auto,setAuto]=useState(false);
   const [work,setWork]=useState(null),[history,setHistory]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(null),[version,setVersion]=useState(-1),[revision,setRevision]=useState('');
+  const [cooldown,setCooldown]=useState(0);
   const phaseNames={research:gr?'Έρευνα':'Research',evidence:gr?'Ανάκτηση πηγών':'Source retrieval',draft:gr?'Συγγραφή':'Writing',review:gr?'Έλεγχος':'Review',proposals:gr?'Προτάσεις θεμάτων':'Topic proposals',paused:gr?'Αναμονή έγκρισης διόρθωσης':'Awaiting repair approval',done:gr?'Ολοκληρώθηκε':'Completed',selection:gr?'Επιλογή θέματος':'Choose a topic',error:gr?'Διακοπή':'Stopped'};
   const drafts=work?.state.drafts||[],current=version<0?drafts.at(-1):drafts[version],research=work?.state.research;
   const api=operationsConfig.supabaseUrl+'/functions/v1/nyra-api';
@@ -35,16 +37,17 @@ export default function NyraLab({lang,token,onUnauthorized}) {
   async function call(path,payload) {
     const jwt=await access.current.token();
     const response=await fetch(api+path,{method:payload===undefined?'GET':'POST',credentials:'omit',headers:{Authorization:'Bearer '+jwt,Accept:'application/json',...(payload===undefined?{}:{'Content-Type':'application/json'})},body:payload===undefined?undefined:JSON.stringify(payload),signal:AbortSignal.any([control.current?.signal||new AbortController().signal,AbortSignal.timeout(125000)])});
-    const data=await response.json();if(!response.ok){if(response.status===401)await access.current.onUnauthorized();throw new Error(data.error||'SERVICE_UNAVAILABLE');}return data;
+    const data=await response.json();if(!response.ok){if(response.status===401)await access.current.onUnauthorized();const failure=new Error(data.error||'SERVICE_UNAVAILABLE');if(response.status===409&&data.error==='WORKER_COOLDOWN_REQUIRED')failure.admission=data;throw failure;}return data;
   }
   function accept(w,loadSettings=false){if(!mounted.current)return;setWork(w);setVersion(-1);if(loadSettings){setModel(w.model);setBudget(String(w.budget));setAuto(w.auto_repairs);}}
   async function refreshHistory(){const h=await call('/work');if(mounted.current)setHistory(h.work);}
   async function action(fn){if(inFlight.current)return;inFlight.current=true;control.current=new AbortController();stop.current=false;setBusy(true);setError('');try{await fn();}catch(e){if(mounted.current)setError(errors[e.message]||e.message);}finally{try{await refreshHistory();}catch{}inFlight.current=false;if(mounted.current)setBusy(false);}}
   useEffect(()=>{mounted.current=true;action(async()=>{const s=await call('/status');if(mounted.current)setStatus(s);});return()=>{mounted.current=false;control.current?.abort();};},[]);
-  async function run(w){let next=w;while(!stop.current&&!['done','selection','paused','error'].includes(next.state.stage)){next=await call('/work/'+next.id+'/step',{seq:next.seq});accept(next);if(next.active_seq!==null)break;}if(next.state.error)setError(errors[next.state.error]||next.state.error);}
+  async function run(w){let next=w;while(!stop.current&&!['done','selection','paused','error'].includes(next.state.stage)){const admitted=await callAdmittedStep({call,work:next,stopped:()=>stop.current||!mounted.current,wait:ms=>new Promise((resolve,reject)=>{const timer=setTimeout(done,ms),signal=control.current.signal;function done(){signal.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal.removeEventListener('abort',cancel);reject(new Error('ABORTED'));}if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});}),onWait:seconds=>{if(mounted.current)setCooldown(seconds);}});if(!admitted)break;next=admitted;accept(next);if(next.active_seq!==null)break;}if(next.state.error)setError(errors[next.state.error]||next.state.error);}
   async function create(kind,selected){await action(async()=>{const w=await call('/work',{kind,topic,direction,language,format,model,budget:Number(budget),auto_repairs:auto,...selected});accept(w);await run(w);});}
   async function open(id){await action(async()=>accept(await call('/work/'+id),true));}
   async function saveSettings(resume=false){await action(async()=>{const w=await call('/work/'+work.id+'/settings',{model,budget:Number(budget),auto_repairs:auto,resume});accept(w);if(resume)await run(w);});}
+  async function reassess(){await action(async()=>{const w=await call('/work/'+work.id+'/reassess',{seq:work.seq,draft_id:work.state.drafts.at(-1).run.id,prompt_version:status.prompt_version});accept(w);await run(w);});}
   async function savePresentation(payload){
     if(inFlight.current)throw new Error(gr?'Περίμενε να ολοκληρωθεί η τρέχουσα εργασία.':'Wait for the current operation.');
     inFlight.current=true;control.current=new AbortController();setBusy(true);setError('');
@@ -76,7 +79,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
         <p>{gr?'Οικονομία · τεχνολογία · startups · επενδύσεις · κοινωνία · πολιτική · εργασία, με σύνδεση με AI και τεχνολογία. Η αναζήτηση θεμάτων χρεώνεται.':'Economy · technology · startups · investment · society · politics · work, connected to AI and technology. Topic research is paid.'}</p>
       </fieldset></form>
       {error&&<p role="alert" className="ops-error">{error}</p>}
-      {busy&&<p role="status">{phaseNames[work?.state.stage]|| (gr?'Φόρτωση…':'Loading…')}… <button onClick={()=>{stop.current=true;}}>{gr?'Παύση μετά το τρέχον στάδιο':'Pause after this stage'}</button></p>}
+      {busy&&<p role="status">{cooldown?(gr?`Αναμονή έως ${cooldown} δευτερόλεπτα πριν από το επόμενο στάδιο, χωρίς νέα χρέωση.`:`Waiting up to ${cooldown} seconds before the next stage; no new charge.`):(phaseNames[work?.state.stage]|| (gr?'Φόρτωση…':'Loading…'))+'…'} <button onClick={()=>{stop.current=true;}}>{gr?'Παύση μετά το τρέχον στάδιο':'Pause after this stage'}</button></p>}
     </div>
     <div className="ops-panel"><h3>{gr?'Ιστορικό εργασιών':'Work history'}</h3><button disabled={busy} onClick={()=>action(refreshHistory)}>{gr?'Ανανέωση ιστορικού':'Refresh history'}</button>
       {!history.length&&<p>{gr?'Δεν υπάρχουν αποθηκευμένες εργασίες. Οι παλαιότερες δοκιμές της συνεδρίας δεν μεταφέρονται αυτόματα.':'No saved work yet. Earlier session-only trials are not transferred automatically.'}</p>}
@@ -87,7 +90,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
       <p>{gr?'Εκτίμηση επόμενου σταδίου: ':'Next stage estimate: '}{usd(work.next_estimate)}</p>
       {work.state.imported&&<p>{gr?'Εισαγόμενο ιστορικό. Τα παλιά ποσά και οι αξιολογήσεις δεν πιστοποιούνται από τη νέα καταγραφή. Για νέα επεξεργασία ξεκίνησε ανάθεση με το ίδιο θέμα.':'Imported history. Earlier charges and reviews are not verified by the new ledger. Start a new assignment with the same topic to continue.'}</p>}
       <div className="nyra-actions"><button disabled={busy} onClick={()=>saveSettings(false)}>{gr?'Εφαρμογή μοντέλου και προϋπολογισμού σε αυτή την εργασία':'Apply model and budget to this work'}</button>
-      {['paused','error'].includes(work.state.stage)?<button disabled={busy} onClick={()=>saveSettings(true)}>{gr?'Συνέχεια με τις επιλεγμένες ρυθμίσεις (με χρέωση)':'Continue with selected settings (paid)'}</button>:!['done','selection'].includes(work.state.stage)&&<button disabled={busy||work.active_seq!==null} onClick={()=>action(()=>run(work))}>{gr?'Συνέχεια εργασίας':'Continue work'}</button>}
+      {work.can_reassess_editorial_policy?<button disabled={busy||!status} onClick={reassess}>{gr?'Επανέλεγχος του ίδιου προσχεδίου με τις ενημερωμένες οδηγίες (με χρέωση)':'Review this draft under the updated guidelines (paid)'}</button>:['paused','error'].includes(work.state.stage)?<button disabled={busy} onClick={()=>saveSettings(true)}>{gr?'Συνέχεια με τις επιλεγμένες ρυθμίσεις (με χρέωση)':'Continue with selected settings (paid)'}</button>:!['done','selection'].includes(work.state.stage)&&<button disabled={busy||work.active_seq!==null} onClick={()=>action(()=>run(work))}>{gr?'Συνέχεια εργασίας':'Continue work'}</button>}
       {work.active_seq!==null&&<button disabled={busy} onClick={()=>action(async()=>accept(await call('/work/'+work.id+'/recover',{})))}>{gr?'Ανάκτηση διακοπής μετά από 5 λεπτά':'Recover interruption after 5 minutes'}</button>}
       <button onClick={download}>{gr?'Λήψη εργασίας και εκδόσεων':'Download work and versions'}</button></div>
       {work.steps?.length>0&&<div className="nyra-table"><table><thead><tr><th>{gr?'Στάδιο':'Stage'}</th><th>{gr?'Μοντέλο':'Model'}</th><th>Input</th><th>Output</th><th>USD</th><th>{gr?'Κατάσταση':'Status'}</th></tr></thead><tbody>{work.steps.map(s=><tr key={s.seq}><td>{s.seq+1}. {phaseNames[s.stage]}</td><td>{names[s.model]}</td><td>{s.usage?.input_tokens??'—'}</td><td>{s.usage?.output_tokens??'—'}</td><td>{usd(s.cost??s.reserved)}{s.cost===null?' *':''}</td><td>{s.status}{s.error?' · '+s.error:''}</td></tr>)}</tbody></table><small>{gr?'* Δεσμευμένη εκτίμηση, χωρίς επιβεβαιωμένη κατανάλωση. Όλα τα ποσά είναι εκτιμήσεις· το Billing του API είναι το οριστικό παραστατικό.':'* Reserved estimate without confirmed usage. All amounts are estimates; API billing is authoritative.'}</small></div>}

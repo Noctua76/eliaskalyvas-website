@@ -1,6 +1,21 @@
 // Separate HTTP requests keep each provider operation within the Edge runtime limit.
 // Provider/network failures stop immediately; only an explicit editorial finding triggers repair.
 export const MAX_REPAIR_CYCLES = 2;
+// Only an explicit pre-reservation admission response is safe to repeat.
+// Unknown/started provider operations never enter this path.
+export async function callAdmittedStep({ call, work, stopped = () => false, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), onWait = () => {} }) {
+  let waits = 0, waited = 0;
+  while (!stopped()) {
+    try { return await call('/work/'+work.id+'/step', {seq:work.seq}); }
+    catch (error) {
+      const info=error.admission, seconds=info?.retry_after_seconds;
+      if(error.message!=='WORKER_COOLDOWN_REQUIRED'||info?.operation_started!==false||info?.cost_reserved!==false||info?.seq!==work.seq||!Number.isInteger(seconds)||seconds<1||seconds>155||waits>=2||waited+seconds>165)throw error;
+      waits++;waited+=seconds;onWait(seconds);
+      try { await wait(seconds*1000); } finally { onWait(0); }
+    }
+  }
+  return null;
+}
 export async function runEditorialWorkflow({ call, research, previousArticle, revisionNote = '', onPhase = () => {}, onResearch = () => {}, onDraft = () => {} }) {
   let r = research, prior = previousArticle, feedback = '';
   const history = [];

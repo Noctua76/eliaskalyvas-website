@@ -14,7 +14,9 @@ test('presentation separates topical tags from 3–5 hashtags and never requires
  assert.throws(()=>validatePresentation({...valid(),hashtags:['#bad hashtag']}));
  assert.throws(()=>validatePresentation({...valid(),hashtags:Array(6).fill('#Work')}));
  assert.ok(CORE_INSTRUCTIONS.includes('#Οικονομία #Startups #ΤεχνητήΝοημοσύνη'));
- assert.ok(CORE_INSTRUCTIONS.includes('δεν κάνει αυτόνομη αναζήτηση'));
+ assert.ok(CORE_INSTRUCTIONS.includes('έως τρεις πραγματικές υποψήφιες εικόνες'));
+ assert.ok(CORE_INSTRUCTIONS.includes('Ο εντοπισμός και οι δηλώσεις μιας σελίδας δεν αποδεικνύουν λήψη, οπτική επιθεώρηση ή δικαίωμα δημοσίευσης'));
+ assert.ok(CORE_INSTRUCTIONS.includes('Ο Ηλίας διατηρεί την τελική επιλογή και την επιβεβαίωση δικαιωμάτων'));
 });
 test('image records require public HTTPS and complete source/rights details for owner confirmation',()=>{
  for(const url of ['javascript:alert(1)','data:image/svg+xml,x','http://example.com/a.jpg','https://127.0.0.1/','https://[::1]/','https://localhost/a.jpg','https://foo.internal/a.jpg','https://user:pass@example.com/a.jpg'])assert.throws(()=>imageUrl(url));
@@ -44,7 +46,7 @@ test('only the managed server can renew a stored v0.6 ticket; public unseal rema
  await assert.rejects(unseal(ticket,'test-secret',owner,1));
  assert.equal((await unseal(ticket,'test-secret',owner,0,['nyra-core-0.6'])).prompt_version,'nyra-core-0.6');
  await assert.rejects(unseal(ticket,'test-secret',other,0,['nyra-core-0.6']));
- assert.equal(PROMPT_VERSION,'nyra-core-0.8');
+ assert.equal(PROMPT_VERSION,'nyra-core-0.10');
 });
 
 test('Every image/rights identity change clears confirmation even with a same-mutation confirmation intent',()=>{

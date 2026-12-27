@@ -6,4 +6,6 @@ const env = Deno.env.toObject();
 const db = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
-Deno.serve(createWorkspaceHandler({ db, env }));
+// Apply hosted Free-worker admission only here; the separate, long-lived native
+// runtime does not have Supabase's 150-second isolate lifetime.
+Deno.serve(createWorkspaceHandler({ db, env, workerStartedAt: Date.now() }));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNyraHandler, seal, unseal, extractEvidence, validateArticle, assignmentPayload, validateReview } from '../supabase/functions/nyra-api/lib/api.mjs';
+import { createNyraHandler, seal, unseal, extractEvidence, validateArticle, assignmentPayload, validateReview, researchActions } from '../supabase/functions/nyra-api/lib/api.mjs';
 import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
 import { fixture } from './fixture.mjs';
 
@@ -72,6 +72,22 @@ test('research signs tool-returned images separately from factual sources with o
  assert.equal(s.requests.length,1);assert.equal(r.data.sources.length,1);assert.equal(r.data.sources[0].url,source);
  const packet=await unseal(r.data.ticket,env.OPENAI_API_KEY,ownerId);
  assert.deepEqual(packet.image_search,r.data.image_search);assert(packet.image_search.candidates.every(c=>c.rights_status==='UNVERIFIED'));
+});
+test('completed research actions reach writing and review in the signed packet, without trusting request logs',async()=>{
+ const review={checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:false},needs_research:true,issues:['Unresolved source content'],revision_instructions:'Retrieve missing content',research_questions:'Check the claim'};
+ const s=setup({outputs:[researchOutput(),draftOutput(),draftOutput(review)]});
+ const r=await s.call('/research',assignment),packet=await unseal(r.data.ticket,env.OPENAI_API_KEY,ownerId);
+ assert.equal(packet.research_actions[0].id,'search-1');assert.deepEqual(packet.research_actions[0].queries,['AI judgment']);assert.equal(packet.research_actions[1].type,'open_page');
+ const d=await s.call('/draft',{ticket:r.data.ticket,research_actions:[{id:'forged',status:'completed'}]});
+ const reviewed=await s.call('/review',{ticket:r.data.ticket,article:d.data.article,research_actions:[{id:'forged'}]});
+ for(const request of s.requests.slice(1))assert.deepEqual(JSON.parse(request.payload.input).research_actions,packet.research_actions);
+ // Provenance is not an automatic evidence PASS or approval for publication.
+ assert.equal(reviewed.data.passed,false);assert.equal(reviewed.data.publishing,false);
+});
+test('action provenance is bounded and excludes incomplete calls and executable URLs',()=>{
+ const calls=[{id:'ignored',status:'failed',action:{type:'search'}},{id:'recorded',status:'completed',action:{type:'search',queries:['x'.repeat(2000)],url:'javascript:bad',sources:[{url:'javascript:bad'},{url:source}]} }];
+ const r=researchActions(calls);assert.equal(r.length,1);assert.equal(r[0].queries[0].length,500);assert.equal(r[0].url,null);assert.deepEqual(r[0].source_urls,[source]);
+ assert.deepEqual(researchActions({}),[]);assert.equal(researchActions(Array(30).fill(calls[1])).length,8);
 });
 test('authentication failures never invoke OpenAI', async t => {
   for (const scenario of [
@@ -295,4 +311,46 @@ test('fresh research receives earlier captured evidence and rejects changed assi
   assert.equal(JSON.parse(s.requests[1].payload.input).existing_evidence[0].status, 'captured');
   assert.equal((await s.call('/research', { ...assignment, topic: 'different', previous_ticket: e.data.ticket })).response.status, 400);
   assert.equal(s.requests.length, 2);
+});
+
+test('editorial policy reaches research, writing and review without source quotas or mandatory per-study correction searches',async()=>{
+ const cleanReview={checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:true},needs_research:false,issues:[],revision_instructions:'',research_questions:''};
+ const outputs=[researchOutput()];const s=setup({outputs});
+ const research=await s.call('/research',assignment),evidence=await s.call('/evidence',{ticket:research.data.ticket});
+ const packet=await unseal(evidence.data.ticket,env.OPENAI_API_KEY,ownerId);
+ const a=article();a.paragraphs[0].evidence_ids=[packet.source_records[0].excerpts[0].id];
+ outputs.push(draftOutput(a),draftOutput(cleanReview));
+ const draft=await s.call('/draft',{ticket:evidence.data.ticket});
+ const review=await s.call('/review',{ticket:evidence.data.ticket,article:draft.data.article});
+ assert.equal(review.data.passed,true);assert.equal(review.data.approval,'human_required');assert.equal(review.data.publishing,false);
+ assert.equal(s.requests.length,3); // no extra model call, study-history lookup or review browsing
+ for(const {payload}of s.requests){
+  assert.match(payload.instructions,/ουσιαστικό ερώτημα και μια πρωτότυπη συντακτική θέση/);
+  assert.match(payload.instructions,/χωρίς αριθμητικές ποσοστώσεις πηγών/);
+  assert.doesNotMatch(payload.instructions,/Η παρούσα ροή δεν κάνει αυτόνομη αναζήτηση/);
+  assert.match(payload.instructions,/Ο Ηλίας διατηρεί την τελική επιλογή και την επιβεβαίωση δικαιωμάτων/);
+  assert.match(payload.instructions,/πρωτοτυπία, σύνθεση, σαφήνεια, αξιοπιστία, συνοχή και αξία/);
+  assert.doesNotMatch(payload.instructions,/focus on two or three substantive primary sources|correction-check findings for each study|Για κάθε επιστημονική εργασία που στηρίζει ουσιώδη ισχυρισμό αναζήτησε/);
+ }
+ assert.match(s.requests[0].payload.instructions,/specific material factual gaps that the existing packet cannot resolve/);
+ const reviewer=s.requests.at(-1).payload;
+ assert.match(reviewer.instructions,/editorial_contribution covers originality of perspective, synthesis/);
+ assert.match(reviewer.instructions,/For style, structure, synthesis or redundant caveats, give local revision instructions/);
+ assert.match(reviewer.instructions,/identify that claim and reason/);assert.equal(reviewer.tools,undefined);
+});
+test('a proportionate review can request local synthesis revisions without sending the work to research',()=>{
+ const a=validateArticle({...article(),paragraphs:[{text:'word '.repeat(600),source_urls:[source],evidence_ids:['captured']} ]},[{url:source}],'signal',[{status:'captured',source_url:source,excerpts:[{id:'captured'}]}]);
+ const review={checks:{clarity:true,coherence:true,editorial_contribution:false,counterargument:true,evidence:true},needs_research:false,issues:['Connect the opening question to the conclusion'],revision_instructions:'Develop the implication using the existing evidence',research_questions:''};
+ const result=validateReview(review,a,[{url:source}],'gr',[{status:'captured',source_url:source,excerpts:[{id:'captured'}]}]);
+ assert.equal(result.passed,false);assert.equal(result.needs_research,false);assert.equal(result.approval,'human_required');
+});
+test('editorial breadth never overrides missing material evidence or fabricated citation IDs',()=>{
+ const supported=validateArticle({...article(),paragraphs:[{text:'word '.repeat(600),source_urls:[source],evidence_ids:['captured']}]},[{url:source}],'signal',[{status:'captured',source_url:source,excerpts:[{id:'captured'}]}]);
+ const gap={checks:{clarity:true,coherence:true,editorial_contribution:true,counterargument:true,evidence:false},needs_research:true,issues:['The claimed measured effect is not in the available excerpt'],revision_instructions:'Support or remove the measured effect',research_questions:'Find evidence for the stated effect'};
+ assert.equal(validateReview(gap,supported,[{url:source}],'gr',[{status:'captured',source_url:source,excerpts:[{id:'captured'}]}]).passed,false);
+ const fabricated=structuredClone(supported);fabricated.paragraphs[0].evidence_ids=['invented'];
+ assert.throws(()=>validateArticle(fabricated,[{url:source}],'signal',[{status:'captured',source_url:source,excerpts:[{id:'captured'}]}]),/UNVERIFIED_EXCERPT/);
+ const optimistic={...gap,checks:{...gap.checks,evidence:true},needs_research:false,issues:[]};
+ const withoutAccess={...supported,paragraphs:[{...supported.paragraphs[0],evidence_ids:[]}]};
+ assert.equal(validateReview(optimistic,withoutAccess,[{url:source}],'gr',[]).passed,false);
 });
