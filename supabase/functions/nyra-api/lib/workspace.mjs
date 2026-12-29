@@ -164,6 +164,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
       }
       if(match[2]==='settings') {
         if(b.resume===true&&!['paused','error'].includes(work.state.stage))fail('WORK_PAUSED_OR_DONE');
+        if(b.resume===true&&work.kind==='topics')fail('NEW_DISCOVERY_AUTHORIZATION_REQUIRED');
         if(b.resume===true&&canReassessEditorialPolicy(work))fail('EDITORIAL_REASSESSMENT_REQUIRED');
         const config=settings(b);
         if(b.revision_note!==undefined) fail('INVALID_FIELDS');
@@ -225,6 +226,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           result=await response.json();if(!response.ok)fail(result.error||'SERVICE_UNAVAILABLE');
         }
         state=advanceState(work.state,stage,result,work.auto_repairs);
+        if(stage==='proposals'&&result.status!=='complete')error=result.status==='partial'?'PARTIAL_PROPOSALS':'NO_VERIFIED_PROPOSALS';
       } catch(e) {
         const known=['INVALID_PRESENTATION','PROVIDER_LIMIT','PROVIDER_TIMEOUT','PROVIDER_ERROR','PROVIDER_UNAVAILABLE','PROVIDER_CONFIGURATION','RATE_LIMITED','MODEL_INCOMPLETE','MODEL_REFUSED','INVALID_PROPOSALS','UNVERIFIED_CITATION','UNVERIFIED_EXCERPT','INVALID_REVIEW','RESEARCH_WITHOUT_SOURCES','RESEARCH_TOO_LARGE','RESEARCH_EXPIRED_OR_INVALID','STORAGE_UNAVAILABLE'];
         error=known.includes(e.message)?e.message:'SERVICE_UNAVAILABLE';
@@ -235,7 +237,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
       if(!finished)fail('STORAGE_UNAVAILABLE');
       return reply(await withSteps(await getWork(work.id,owner)));
     } catch(e) {
-      const allowed=['EDITORIAL_REASSESSMENT_REQUIRED','EDITORIAL_REASSESSMENT_UNAVAILABLE','IMAGE_RIGHTS_RECONFIRMATION_REQUIRED','WORK_BUSY_OR_IMPORTED','STALE_EDITORIAL_VERSION','INVALID_ARTICLE','UNVERIFIED_CITATION','UNVERIFIED_EXCERPT','ARTICLE_WITHOUT_CITATIONS','INVALID_PRESENTATION','INVALID_VERSION','STALE_PRESENTATION','IMPORTED_RESEARCH_REQUIRES_NEW_ASSIGNMENT','NYRA_NOT_CONFIGURED','NOT_FOUND','UNAUTHORIZED','INVALID_MODEL','INVALID_BUDGET','INVALID_FIELDS','INVALID_SELECTION','INVALID_JSON','PAYLOAD_TOO_LARGE','STORAGE_UNAVAILABLE','WORK_BUSY','WORK_BUSY_OR_BUDGET_TOO_LOW','BUDGET_EXCEEDED','STALE_STEP','WORK_PAUSED_OR_DONE'];
+      const allowed=['NEW_DISCOVERY_AUTHORIZATION_REQUIRED','EDITORIAL_REASSESSMENT_REQUIRED','EDITORIAL_REASSESSMENT_UNAVAILABLE','IMAGE_RIGHTS_RECONFIRMATION_REQUIRED','WORK_BUSY_OR_IMPORTED','STALE_EDITORIAL_VERSION','INVALID_ARTICLE','UNVERIFIED_CITATION','UNVERIFIED_EXCERPT','ARTICLE_WITHOUT_CITATIONS','INVALID_PRESENTATION','INVALID_VERSION','STALE_PRESENTATION','IMPORTED_RESEARCH_REQUIRES_NEW_ASSIGNMENT','NYRA_NOT_CONFIGURED','NOT_FOUND','UNAUTHORIZED','INVALID_MODEL','INVALID_BUDGET','INVALID_FIELDS','INVALID_SELECTION','INVALID_JSON','PAYLOAD_TOO_LARGE','STORAGE_UNAVAILABLE','WORK_BUSY','WORK_BUSY_OR_BUDGET_TOO_LOW','BUDGET_EXCEEDED','STALE_STEP','WORK_PAUSED_OR_DONE'];
       const code=allowed.includes(e.message)?e.message:'SERVICE_UNAVAILABLE';
       return reply({error:code},code==='NOT_FOUND'?404:code==='UNAUTHORIZED'?401:code==='BUDGET_EXCEEDED'?409:code==='STORAGE_UNAVAILABLE'||code==='SERVICE_UNAVAILABLE'?503:400);
     }

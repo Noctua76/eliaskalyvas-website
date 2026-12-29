@@ -66,20 +66,22 @@ export function responseText(response) {
 export function extractEvidence(response) {
   const sources = new Map(), annotations = [], calls = [];
   function add(url, title = '', accessed = 'search_result') {
-    const clean = safeUrl(url); if (!clean) return;
+    const clean = typeof url==='string'&&url.length<=4000?safeUrl(url):null; if (!clean) return;
+    title=typeof title==='string'?title.slice(0,500):'';
     const prior = sources.get(clean);
     sources.set(clean, { url: clean, title: title || prior?.title || clean, access: accessed === 'opened_page' || prior?.access === 'opened_page' ? 'opened_page' : accessed });
   }
   for (const item of response.output || []) {
     if (item.type === 'web_search_call') {
       calls.push({ id: item.id, status: item.status, action: item.action });
-      for (const source of item.action?.sources || []) add(source.url, source.title);
+      if(item.status==='completed')for(const source of [...(Array.isArray(item.action?.sources)?item.action.sources:[]),...(Array.isArray(item.sources)?item.sources:[])])add(source?.url,source?.title);
       if (item.status === 'completed' && item.action?.type === 'open_page') add(item.action.url, '', 'opened_page');
     }
     if (item.type === 'message') for (const part of item.content || []) {
       for (const a of part.annotations || []) if (a.type === 'url_citation') {
-        add(a.url, a.title, 'cited_by_research');
-        annotations.push({ url: safeUrl(a.url), title: a.title || a.url, start_index: a.start_index, end_index: a.end_index });
+        const citation=a.url_citation||a;
+        add(citation.url,citation.title,'cited_by_research');
+        annotations.push({url:safeUrl(citation.url),title:citation.title||citation.url,start_index:citation.start_index,end_index:citation.end_index});
       }
     }
   }
