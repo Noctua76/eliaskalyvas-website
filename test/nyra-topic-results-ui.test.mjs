@@ -1,0 +1,105 @@
+import test,{before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import React,{act} from 'react';
+import {createRequire} from 'node:module';
+import {build} from 'esbuild';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {JSDOM} from 'jsdom';
+const require=createRequire(import.meta.url);
+let dir,Results,Lab;
+before(async()=>{
+ dir=await mkdtemp(join(tmpdir(),'nyra-topic-result-ui-'));const file=join(dir,'lab.mjs');
+ const result=await build({entryPoints:[new URL('../src/operations/NyraLab.jsx',import.meta.url).pathname],outfile:file,bundle:true,platform:'node',format:'esm',write:false,loader:{'.css':'empty'},define:{'import.meta.env':JSON.stringify({VITE_OPERATIONS_API_URL:'https://unit.invalid/website-api'})},plugins:[{name:'same-react',setup(b){b.onResolve({filter:/^react$/},()=>({path:require.resolve('react'),external:true}));}}]});
+ await writeFile(file,result.outputFiles[0].text);const module=await import(pathToFileURL(file));Results=module.TopicProposalResults;Lab=module.default;
+});
+after(async()=>{await rm(dir,{recursive:true,force:true});});
+const topic=i=>({title:'Synthetic topic '+i,sector:'work',event_date:'2026-12-29',publication_date:'2026-12-29',discovery_window:'7_days',what_happened:'Event '+i,reader_importance:'Reader relevance',why_now:'Current decision',central_question:'Question',provisional_thesis:'Thesis',original_angle:'Angle',counterargument:'Counterview',format:'signal',source_urls:['https://source.example/'+i]});
+const proposals=(count,status,recommendation=null)=>({status,topics:Array.from({length:count},(_,i)=>topic(i)),recommendation,rejected:[],created_at:'2026-12-29T12:00:00Z'});
+async function mounted(run,fetcher=async()=>{throw new Error('UNEXPECTED_NETWORK_CALL');}){
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://unit.invalid'}),old={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,IS_REACT_ACT_ENVIRONMENT:globalThis.IS_REACT_ACT_ENVIRONMENT};let root;
+ try{
+  globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.fetch=fetcher;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+  const {createRoot}=await import('react-dom/client');root=createRoot(document.getElementById('root'));
+  const render=async(props,Component=Results)=>act(async()=>root.render(React.createElement(Component,props)));
+  await run({render,dom});
+ }finally{if(root)await act(async()=>root.unmount());Object.assign(globalThis,old);dom.window.close();}
+}
+for(const gr of [true,false]){
+ test(`complete has three selectable topics and an actual editorial recommendation (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const selected=[],data=proposals(3,'complete',{topic_index:1,reason:'Editorial merit, not measured popularity'}),before=JSON.stringify(data);
+  await render({proposals:data,gr,busy:false,onSelect:i=>selected.push(i)});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'complete');
+  assert(document.body.textContent.includes(gr?'τρεις έγκυρες προτάσεις':'three valid proposals'));
+  assert(document.body.textContent.includes('Synthetic topic 1'));assert(document.body.textContent.includes('Editorial merit, not measured popularity'));
+  assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,3);assert.equal(selected.length,0);
+  await act(async()=>document.querySelectorAll('.nyra-topic-grid button')[2].click());assert.deepEqual(selected,[2]);assert.equal(JSON.stringify(data),before);
+ }));
+ test(`partial names missing candidates while preserving a valid recommendation (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  for(const count of [1,2]){
+   await render({proposals:proposals(count,'partial',{topic_index:0,reason:'Supported editorial preference'}),gr,busy:false,onSelect:()=>{}});
+   assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'partial');
+   assert(document.body.textContent.includes(gr?`${count} από τις 3`:`${count} of 3`));
+   assert(document.body.textContent.includes(gr?`Λείπουν ${3-count}`:`${3-count} valid proposals are missing`));
+   assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,count);assert(document.body.textContent.includes('Supported editorial preference'));
+  }
+ }));
+ test(`three valid topics without a recommendation are explicitly unranked, not complete (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  await render({proposals:proposals(3,'partial'),gr,busy:false,onSelect:()=>{}});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'partial');
+  assert(document.body.textContent.includes(gr?'Δεν υπάρχει αξιόπιστη συντακτική σύσταση':'No reliable editorial recommendation'));
+  assert(document.body.textContent.includes(gr?'δεν έχουν προτεραιοποιηθεί':'have not been ranked'));
+  assert(!document.body.textContent.includes(gr?'Ολοκληρωμένο αποτέλεσμα':'Complete result'));
+  assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,3);
+ }));
+ test(`failed has no selection invitation or button and preserves rejection diagnostics (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const data=proposals(0,'failed');data.rejected=[{input_index:0,title:'Rejected source',reason:'UNVERIFIED_CITATION'}];
+  const selected=[];await render({proposals:data,gr,busy:false,onSelect:i=>selected.push(i)});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'failed');
+  assert.equal(document.querySelectorAll('button').length,0);assert.equal(selected.length,0);
+  assert(document.body.textContent.includes(gr?'καμία έγκυρη πρόταση':'no valid proposals'));
+  assert(!document.body.textContent.includes(gr?'Μπορείς να επιλέξεις':'You may select'));
+  assert(!document.body.textContent.includes(gr?'Μερικό αποτέλεσμα':'Partial result'));
+  assert(document.body.textContent.includes('UNVERIFIED_CITATION'));
+  assert(document.body.textContent.includes(gr?'Δεν γίνεται αυτόματη χρεώσιμη επανάληψη':'No automatic paid retry'));
+  assert(document.body.textContent.includes(gr?'χωριστή έγκριση':'separate approval'));
+ }));
+}
+test('invalid recommendations and contradictory complete labels never imply completed prioritization',async()=>mounted(async({render})=>{
+ for(const recommendation of [undefined,{topic_index:5,reason:'Unsupported index'},{topic_index:-1,reason:'Negative index'},{topic_index:0,reason:'   '}]){
+  await render({proposals:proposals(3,'complete',recommendation),gr:false,busy:false,onSelect:()=>{}});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'partial');assert(document.body.textContent.includes('have not been ranked'));assert(!document.body.textContent.includes('undefined'));
+ }
+ await render({proposals:proposals(0,'complete',{topic_index:0,reason:'Stale recommendation'}),gr:false,busy:false,onSelect:()=>{}});
+ assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'failed');assert.equal(document.querySelectorAll('button').length,0);assert(!document.body.textContent.includes('Stale recommendation'));
+}));
+test('rerendering to failed clears stale cards and recommendation, escapes text and never starts a call',async()=>mounted(async({render})=>{
+ const data=proposals(3,'complete',{topic_index:1,reason:'Earlier preference'});data.topics[0].title='<img src=x onerror=alert(1)>';
+ const selections=[];await render({proposals:data,gr:false,busy:true,onSelect:i=>selections.push(i)});
+ assert.equal(document.querySelectorAll('img').length,0);assert(document.body.textContent.includes('<img src=x onerror=alert(1)>'));
+ assert([...document.querySelectorAll('button')].every(b=>b.disabled));
+ await render({proposals:proposals(1,'partial'),gr:false,busy:false,onSelect:i=>selections.push(i)});
+ await render({proposals:proposals(0,'failed'),gr:false,busy:false,onSelect:i=>selections.push(i)});
+ assert.equal(document.querySelectorAll('.nyra-topic-grid article').length,0);assert(!document.body.textContent.includes('Earlier preference'));assert.deepEqual(selections,[]);
+}));
+test('opening a failed saved work shows no topic-selection phase and performs GET readbacks only',async()=>{
+ const work={id:'synthetic-work',title:'Saved failed topics',kind:'topics',created_at:'2026-12-29T12:00:00Z',model:'gpt-6.1-sol',budget:3,spent:.188266,seq:1,active_seq:null,auto_repairs:false,next_estimate:0,steps:[{seq:0,stage:'proposals',model:'gpt-6.1-sol',status:'failed',error:'NO_VERIFIED_PROPOSALS',cost:.188266,usage:{input_tokens:52002,output_tokens:2865}}],state:{stage:'selection',drafts:[],proposals:proposals(0,'failed')}},before=JSON.stringify(work),requests=[];
+ await mounted(async({render})=>{
+  await render({lang:'en',token:async()=>'synthetic-token',onUnauthorized:()=>{}},Lab);
+  await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  const history=[...document.querySelectorAll('button')].find(b=>b.textContent===work.title);assert(history);
+  await act(async()=>history.click());await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  assert(document.body.textContent.includes('No valid proposals'));assert(!document.body.textContent.includes('Choose a topic'));
+  assert(!document.body.textContent.includes('You may select a retained candidate'));assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);
+  assert(document.body.textContent.includes('$0.1883'));assert(document.body.textContent.includes('52002'));assert(document.body.textContent.includes('NO_VERIFIED_PROPOSALS'));
+  assert(requests.every(r=>r.method==='GET'));assert(!requests.some(r=>/\/step|\/settings|\/recover|\/reassess/.test(r.url)));assert.equal(JSON.stringify(work),before);
+ },async(url,init)=>{
+  requests.push({url,method:init.method});assert.equal(init.method,'GET');
+  if(url.endsWith('/status'))return Response.json({prompt_version:'nyra-core-0.10',models:{},topic_labels:{},hashtag_labels:{}});
+  if(url.endsWith('/work'))return Response.json({work:[work]});
+  if(url.endsWith('/work/'+work.id))return Response.json(work);
+  throw new Error('UNEXPECTED_NETWORK_TARGET');
+ });
+});
