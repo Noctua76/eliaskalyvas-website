@@ -100,9 +100,9 @@ test('unknown provider charges retain reservations and stop until explicit conti
  }finally{await s.pg.close();}
 });
 test('three current proposals require explicit owner selection before any article call',async()=>{
- const topics=[0,1,2].map(i=>({title:'Topic '+i,sector:['economy','politics','work'][i],why_now:'A dated development',event_date:'2026-10-22',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A consequence',counterargument:'A challenge',format:'signal',source_urls:[source]}));
- const proposalOutput=output({topics});proposalOutput.output.unshift(report.output[0]);
- const s=await setup([proposalOutput]);try{
+ const topics=[0,1,2].map(i=>({what_happened:'Synthetic actual event '+i,reader_importance:'Reader consequence',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',title:'Topic '+i,sector:['economy','politics','work'][i],why_now:'A dated development',event_date:'2026-12-28',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A consequence',counterargument:'A challenge',format:'signal',source_urls:[source+'?event='+i]}));
+ const proposalOutput=output({topics,recommendation:{topic_index:1,reason:'Editorial reader value'}});proposalOutput.output.unshift({...report.output[0],action:{type:'search',sources:topics.map(t=>({url:t.source_urls[0]}))}});
+ const s=await setup([proposalOutput],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:true,resume:true})).data.error,'WORK_PAUSED_OR_DONE');
  assert.equal(w.state.stage,'selection');assert.equal(w.state.drafts.length,0);assert.equal(s.requests.length,1);
@@ -252,4 +252,29 @@ test('policy reassessment is unavailable for accepted, current-policy, imported,
  assert.equal(canReassessEditorialPolicy(work),true);
  const changes=[w=>{w.active_seq=4;},w=>{w.state.imported=true;},w=>{w.state.stage='error';},w=>{w.state.drafts[0].automatic_review.passed=true;},w=>{w.state.drafts[0].automatic_review.run.prompt_version=PROMPT_VERSION;},w=>{w.state.research.research_id='different';},w=>{w.state.policy_reassessments=[{to_prompt:PROMPT_VERSION,draft_id:'draft'}];}];
  for(const change of changes){const changed=structuredClone(work);change(changed);assert.equal(canReassessEditorialPolicy(changed),false);}
+});
+
+test('partial proposals persist usable candidates, real costs and failure diagnostics, with no paid replay',async()=>{
+ const topics=[0,1,2].map(i=>({title:'Candidate '+i,sector:'work',what_happened:'A separate event '+i,reader_importance:'A reader consequence',why_now:'Current decision',event_date:'2026-12-28',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'Thesis',original_angle:'Angle',counterargument:'Counterview',format:'signal',source_urls:[source+'?event='+i]}));
+ const validSources=topics.map(t=>({url:t.source_urls[0]}));topics[2].source_urls=['https://fabricated.example/unsupported'];
+ const response=output({topics,recommendation:{topic_index:0,reason:'Editorial merit'}});
+ response.output.unshift({type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:validSources}});
+ const s=await setup([response],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  assert.equal(w.state.stage,'selection');assert.equal(w.state.proposals.status,'partial');assert.equal(w.state.proposals.topics.length,2);
+  assert.equal(w.steps[0].status,'failed');assert.equal(w.steps[0].error,'PARTIAL_PROPOSALS');assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',response).usd);assert.equal(w.active_seq,null);
+  assert.equal((await s.call('/work/'+w.id+'/step',{seq:0})).data.seq,1);assert.equal(s.requests.length,1);
+  assert.equal((await s.call('/work/'+w.id+'/step',{seq:1})).data.error,'WORK_PAUSED_OR_DONE');
+  assert.equal((await s.create({selected_from:w.id,selected_index:2})).error,'INVALID_SELECTION');
+  const selected=await s.create({selected_from:w.id,selected_index:0});assert.equal(selected.state.stage,'research');assert.equal(s.requests.length,1);
+  assert.equal((await s.call('/work/'+w.id)).data.state.proposals.rejected[0].reason,'UNVERIFIED_CITATION');
+ }finally{await s.pg.close();}
+});
+test('a failed discovery cannot be resumed through generic settings or silently charged again',async()=>{
+ const s=await setup([new Error('lost provider result')]);try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  const before=JSON.stringify(w.steps),spent=w.spent;
+  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:false,resume:true})).data.error,'NEW_DISCOVERY_AUTHORIZATION_REQUIRED');
+  const after=(await s.call('/work/'+w.id)).data;assert.equal(after.spent,spent);assert.equal(JSON.stringify(after.steps),before);assert.equal(s.requests.length,1);
+ }finally{await s.pg.close();}
 });
