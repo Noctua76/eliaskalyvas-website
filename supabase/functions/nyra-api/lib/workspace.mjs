@@ -2,7 +2,7 @@ import {ownerEditedWork} from './owner-edit.mjs';
 import { createNyraHandler, assignmentPayload, seal, unseal, safeUrl, validateArticle, researchActions } from './api.mjs';
 import { PROMPT_VERSION } from './instructions.mjs';
 import { MODELS, PRICE_DATE, usageCost, stageEstimate } from './costs.mjs';
-import { proposeTopics } from './proposals.mjs';
+import { proposeTopics, ProposalValidationError, DISCOVERY_POLICY } from './proposals.mjs';
 import { emptyPresentation, validatePresentation, presentationStatus, presentationRightsTransition, TOPIC_LABELS, HASHTAG_LABELS } from './presentation.mjs';
 const fail = code => { throw new Error(code); };
 const terminal = new Set(['done','selection','paused','error']);
@@ -118,7 +118,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           approval={proposal_work_id:p.id,index,approved_at:new Date(now()).toISOString()};
         } else assignment=assignmentPayload(kind==='topics'?{topic:'Current topic proposals',direction:b.direction||'',language:b.language,format:'signal'}:b);
         const state={assignment,approval,stage:kind==='topics'?'proposals':'research',cycle:0,drafts:[],reviews:[]};
-        const row=await checked(db.from('nyra_work').insert({owner_id:owner,title:kind==='topics'?'3 θέματα / Topic proposals':assignment.topic,kind,...config,state}).select('*').single());
+        const row=await checked(db.from('nyra_work').insert({owner_id:owner,title:kind==='topics'?'Επιλογές επικαιρότητας / Editorial shortlist':assignment.topic,kind,...config,state}).select('*').single());
         return reply(await withSteps(row));
       }
       const match=path.match(/^\/work\/([\da-f-]+)(?:\/(step|settings|recover|revision|presentation|edit|reassess))?$/);
@@ -226,11 +226,11 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           result=await response.json();if(!response.ok)fail(result.error||'SERVICE_UNAVAILABLE');
         }
         state=advanceState(work.state,stage,result,work.auto_repairs);
-        if(stage==='proposals'&&result.status!=='complete')error=result.status==='partial'?'PARTIAL_PROPOSALS':'NO_VERIFIED_PROPOSALS';
+        if(stage==='proposals'&&!['complete','empty'].includes(result.status))error=result.status==='partial'?'PARTIAL_PROPOSALS':'NO_VERIFIED_PROPOSALS';
       } catch(e) {
         const known=['INVALID_PRESENTATION','PROVIDER_LIMIT','PROVIDER_TIMEOUT','PROVIDER_ERROR','PROVIDER_UNAVAILABLE','PROVIDER_CONFIGURATION','RATE_LIMITED','MODEL_INCOMPLETE','MODEL_REFUSED','INVALID_PROPOSALS','UNVERIFIED_CITATION','UNVERIFIED_EXCERPT','INVALID_REVIEW','RESEARCH_WITHOUT_SOURCES','RESEARCH_TOO_LARGE','RESEARCH_EXPIRED_OR_INVALID','STORAGE_UNAVAILABLE'];
         error=known.includes(e.message)?e.message:'SERVICE_UNAVAILABLE';
-        state={...work.state,stage:'error',resume_stage:stage,error};
+        state={...work.state,stage:'error',resume_stage:stage,error,...(stage==='proposals'&&e instanceof ProposalValidationError?{proposal_diagnostics:{discovery_policy:DISCOVERY_POLICY,issues:e.issues}}:{})};
       }
       const cost=accounting?.usd??(!providerStarted||definiteRejection?0:null);
       const finished=await checked(db.rpc('nyra_finish_step',{p_id:work.id,p_owner:owner,p_seq:work.seq,p_state:state,p_cost:cost,p_usage:accounting,p_error:error}));
