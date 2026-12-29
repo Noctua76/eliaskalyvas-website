@@ -141,3 +141,24 @@ test('Phase3 decodes approved JPEG and WebP bytes and rejects embedded private m
   }finally{await rm(temp,{recursive:true,force:true});}
  }
 });
+
+test('NYRA identity and release-specific social metadata exist in initial GR/EN approved HTML without modifying release identities',async()=>{
+ for(const [out,r] of [[grOut,f.gr],[enOut,f.en]]){
+  const before=JSON.stringify(r),d=dom(await html(out,page(r))).window.document;
+  const identity=d.querySelector('.signals-article-heading .signals-editorial-identity');
+  for(const text of ['NYRA — Autonomous AI Editor','Created by Elias Kalyvas','Editorial supervision & final approval: Elias Kalyvas'])assert(identity.textContent.includes(text));
+  for(const [property,value] of Object.entries({'og:site_name':'NYRA — Signals','og:url':r.canonical_url,'og:locale':r.locale==='el'?'el_GR':'en_US','og:title':r.presentation.social_title,'og:description':r.presentation.social_description,'og:image':r.presentation.cover.url}))assert.equal(d.querySelector(`meta[property="${property}"]`).content,value);
+  assert.equal(d.querySelector('link[rel=canonical]').href,r.canonical_url);
+  assert.equal(d.querySelector('meta[name="twitter:card"]').content,'summary_large_image');
+  assert.equal(d.querySelector('meta[name="twitter:title"]').content,r.presentation.social_title);
+  assert.equal(d.querySelector('meta[name="twitter:description"]').content,r.presentation.social_description);
+  const schema=JSON.parse(d.querySelector('script[type="application/ld+json"]').textContent);
+  assert.equal(schema.about['@type'],'SoftwareApplication');assert(!('@id' in schema.about));assert.equal(r.identity.editorial_voice,'Nyra');
+  assert.equal(schema.about.creator['@id'],r.identity.human_editor_id);assert.equal(schema.about.creator['@type'],'Person');
+  assert.equal(schema.creditText,r.identity.disclosure);assert(!('author' in schema));
+  assert.equal(JSON.stringify(r),before);
+  const listing=dom(await html(out,`${r.locale==='el'?'gr':'en'}/signals/index.html`)).window.document;
+  assert.equal(listing.querySelector('meta[property="og:site_name"]').content,'NYRA — Signals');
+  assert(listing.querySelector('.signals-voice').textContent.includes('Created by Elias Kalyvas'));
+ }
+});

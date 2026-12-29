@@ -3,6 +3,11 @@ import LegalControls from '../legal/LegalControls.jsx';
 import {getPublicArticles} from './adapter.mjs';
 import {topics,signalPath,selectStories,navigationTopics,publicShareUrl} from './model.mjs';
 import './signals.css';
+import {NYRA_IDENTITY} from '../../lib/signals/identity.mjs';
+
+function EditorialIdentity(){
+ return <div className="signals-editorial-identity"><p className="signals-byline">{NYRA_IDENTITY.title}</p><p>{NYRA_IDENTITY.creatorLine}</p><p>{NYRA_IDENTITY.supervisionLine}</p></div>;
+}
 
 const copy={
  el:{home:'Αρχική',back:'← Όλα τα Signals',intro:<>Η τεχνολογία αλλάζει τις αποφάσεις μας.<br/>Εξετάζουμε τι σημαίνει αυτό για τους ανθρώπους.</>,all:'Όλα',featured:'Κεντρική ιστορία',read:'Διάβασε το άρθρο',more:'Περισσότερα Signals',voice:'Η φωνή πίσω από τα Signals',nyra:'Η Nyra είναι η AI συντακτική φωνή του Signals. Ερευνά και αναπτύσσει μια τεκμηριωμένη οπτική, με συντακτική επιμέλεια και τελική έγκριση του Elias Kalyvas.',byline:'NYRA · ΕΠΙΜΕΛΕΙΑ ELIAS KALYVAS',sample:'Σχεδιαστικό preview · Ενδεικτικό περιεχόμενο, όχι εγκεκριμένες δημοσιεύσεις.',empty:'Δεν υπάρχουν Signals σε αυτή τη θεματική ακόμη.',waiting:'Οι πρώτες ιστορίες ετοιμάζονται.',waitingText:'Το Signals θα φιλοξενεί αναλύσεις και ιδέες για την τεχνολογία και τις ανθρώπινες συνέπειές της.',unpublished:'Αυτό το άρθρο δεν έχει δημοσιευτεί.',share:'Κοινοποίηση',copy:'Αντιγραφή συνδέσμου',native:'Κοινοποίηση από τη συσκευή',shareNote:'Η κοινοποίηση θα ενεργοποιηθεί με τη δημόσια δημοσίευση του άρθρου.',copied:'Ο σύνδεσμος αντιγράφηκε.',shareError:'Η κοινοποίηση δεν ολοκληρώθηκε. Μπορείς να δοκιμάσεις ξανά.',sources:'Πηγές & τεκμηρίωση',discussion:'Η συζήτηση συνεχίζεται.',discussionText:'Ποια απόφαση θα ήθελες να μπορείς να αμφισβητήσεις ξανά;',later:'Συζήτηση με τη Nyra · συμμετοχή με επαληθευμένο λογαριασμό. Η λειτουργία θα ενεργοποιηθεί αργότερα.',related:'Σχετικά Signals',placeholder:'Ενδεικτική εικόνα',credit:'Δημιουργός',original:'Πρωτότυπο γεωμετρικό placeholder του Signals. Δεν είναι τελική φωτογραφία.',lang:'Γλώσσα',filters:'Θεματικές Signals'},
@@ -33,11 +38,11 @@ function Listing({articles,lang,base,preview,t}){
   {!articles.length?<section className="signals-waiting"><h2>{t.waiting}</h2><p>{t.waitingText}</p></section>:!featured?<p className="signals-empty">{t.empty}</p>:<>
    <article className="signals-featured" data-signal={featured.slug}>
     <Media article={featured} base={base} t={t} linked href={signalPath(base,lang,featured.slug,preview)}/>
-    <div className="signals-featured-copy"><p className="signals-kicker">{t.featured} · {featured.format}</p><h2><a href={signalPath(base,lang,featured.slug,preview)}>{featured.title}</a></h2><p className="signals-deck">{featured.intro}</p><p className="signals-byline">{t.byline}</p><a className="signals-read" href={signalPath(base,lang,featured.slug,preview)}>{t.read} ↗</a></div>
+    <div className="signals-featured-copy"><p className="signals-kicker">{t.featured} · {featured.format}</p><h2><a href={signalPath(base,lang,featured.slug,preview)}>{featured.title}</a></h2><p className="signals-deck">{featured.intro}</p><EditorialIdentity/><a className="signals-read" href={signalPath(base,lang,featured.slug,preview)}>{t.read} ↗</a></div>
    </article>
    {more.length>0&&<section className="signals-more" aria-labelledby="signals-more-title"><h2 className="signals-section-label" id="signals-more-title">{t.more}</h2><div className="signals-grid">{more.map(a=><StoryCard key={a.slug} article={a} {...{base,lang,preview,t}}/>)}</div></section>}
   </>}
-  <section className="signals-voice"><h2>{t.voice}</h2><p>{t.nyra}</p></section>
+  <section className="signals-voice"><h2>{t.voice}</h2><EditorialIdentity/><p>{t.nyra}</p></section>
  </>;
 }
 function Share({article,t}){
@@ -52,7 +57,7 @@ function Article({article,articles,lang,base,preview,t}){
  const related=article.relatedIds?article.relatedIds.map(id=>articles.find(a=>a.id===id)).filter(Boolean):articles.filter(a=>a.slug!==article.slug&&a.topics.some(id=>article.topics.includes(id))).slice(0,2);
  return <article className="signals-article">
   <a className="signals-back" href={signalPath(base,lang,'',preview)}>{t.back}</a>
-  <header className="signals-article-heading"><p className="signals-kicker">{article.format} · {article.labels}</p><h1>{article.title}</h1><p className="signals-deck">{article.intro}</p><p className="signals-byline">{t.byline}</p>{article.publishedAt&&<p className="signals-date"><time dateTime={article.publishedAt}>{new Intl.DateTimeFormat(lang,{dateStyle:'long',timeZone:'Europe/Athens'}).format(new Date(article.publishedAt))}</time>{article.readingMinutes?` · ${article.readingMinutes} ${lang==='el'?'λεπτά ανάγνωσης':'min read'}`:''}</p>}</header>
+  <header className="signals-article-heading"><p className="signals-kicker">{article.format} · {article.labels}</p><h1>{article.title}</h1><p className="signals-deck">{article.intro}</p><EditorialIdentity/>{article.publishedAt&&<p className="signals-date"><time dateTime={article.publishedAt}>{new Intl.DateTimeFormat(lang,{dateStyle:'long',timeZone:'Europe/Athens'}).format(new Date(article.publishedAt))}</time>{article.readingMinutes?` · ${article.readingMinutes} ${lang==='el'?'λεπτά ανάγνωσης':'min read'}`:''}</p>}</header>
   {article.disclosure&&<p className="signals-disclosure">{article.disclosure}</p>}
   <Media article={article} base={base} t={t} hero/>
   <div className="signals-image-credit"><p>{article.image.caption}</p><p>{article.image.sourceUrl?<a href={article.image.sourceUrl} target="_blank" rel="noopener noreferrer">{t.credit}: {article.image.creator} ↗</a>:t.original}{article.status==='published'&&<> · {article.image.licenseUrl?<a href={article.image.licenseUrl} rel="noopener noreferrer">{article.image.license}</a>:article.image.license}</>}</p></div>

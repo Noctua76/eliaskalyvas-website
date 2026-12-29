@@ -5,3 +5,7 @@ body:has(.signals-page){margin:0;background:#0c151d}.signals-page{--sig-bg:#0c15
 /* Approved text may contain long unbroken tokens; preserve it without viewport overflow. */
 .signals-page :is(h1,h2,h3,.signals-deck,.signals-disclosure,.signals-image-credit,.signals-sources){overflow-wrap:anywhere}
 .signals-prose cite{display:block;font-size:.7em;margin-top:12px}
+
+.signals-editorial-identity { margin-block: 1.25rem; }
+.signals-editorial-identity p { margin-block: .25rem; font-size: .85rem; }
+.signals-editorial-identity .signals-byline { font-weight: 600; }
