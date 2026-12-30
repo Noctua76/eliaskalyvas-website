@@ -9,7 +9,19 @@ export default function NyraImageCandidates({ gr, search, selectedURL, onSelect,
  async function restore() {
   setRestoring(true);
   setRestoreFailed(false);
-  try { setRestored(await restoreImages()); }
+  try {
+   const incoming=imageCandidates(await restoreImages());
+   setRestored(previous=>{
+    const candidates=[...(previous?.candidates||[])];
+    const sources=new Set(candidates.map(candidate=>candidate.source_url));
+    for (const candidate of incoming) {
+     if (sources.has(candidate.source_url)) continue;
+     candidates.push(candidate);
+     sources.add(candidate.source_url);
+    }
+    return {candidates:imageCandidates({candidates})};
+   });
+  }
   catch { setRestoreFailed(true); }
   finally { setRestoring(false); }
  }

@@ -71,3 +71,21 @@ test('restored images stay private and the share card previews the selected cove
  assert.equal(document.querySelectorAll('.nyra-image-grid article').length,0);
  assert.equal(document.querySelector('.nyra-share-preview img'),null);
 }));
+test('retrying a partial restore keeps existing candidates and adds newly available files',async()=>mounted(async({render,click})=>{
+ const p=props();
+ const candidates=[1,2,3].map(n=>({
+  image_url:`https://upload.wikimedia.org/wikipedia/commons/${n}.jpg`,
+  source_url:`https://commons.wikimedia.org/wiki/File:${n}.jpg`,
+  citation_research_id:'initial-research',caption:`Image ${n}`,
+ }));
+ p.draft.research={image_search:{candidates:[]}};
+ let attempts=0;
+ p.restoreImages=async()=>({candidates:attempts++===0 ? candidates.slice(0,2) : candidates.slice(2)});
+ await render(p);
+ await click('Ανάκτηση εικόνων από την πρώτη έρευνα · χωρίς χρέωση AI');
+ assert.equal(document.querySelectorAll('.nyra-image-grid article').length,2);
+ await click('Επιλογή ως εξώφυλλο');
+ await click('Ανάκτηση εικόνων από την πρώτη έρευνα · χωρίς χρέωση AI');
+ assert.equal(document.querySelectorAll('.nyra-image-grid article').length,3);
+ assert.equal(document.querySelectorAll('.nyra-image-grid [aria-pressed=true]').length,1);
+}));
