@@ -103,3 +103,26 @@ test('opening a failed saved work shows no topic-selection phase and performs GE
   throw new Error('UNEXPECTED_NETWORK_TARGET');
  });
 });
+
+for(const gr of [true,false]){
+ test(`new editorial policy accepts one, two or three complete topics without suggesting a missing quota (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const selected=[];
+  for(const count of [1,2,3]){
+   const d={...proposals(count,'complete',{topic_index:0,reason:'Supported editorial judgment'}),discovery_policy:'nyra-discovery-0.2'};
+   Object.assign(d.topics[0],{alternative_title:'A clear alternative',headline_rationale:'Reader consequence without exaggeration',why_significant:'A meaningful change',who_affected:'Workers affected by the rule'});
+   await render({proposals:d,gr,busy:false,onSelect:i=>selected.push(i)});
+   assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'complete');assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,count);assert.equal(selected.length,0);
+   assert(!document.body.textContent.includes(gr?'Λείπουν':'valid proposals are missing'));assert(document.body.textContent.includes(gr?'δεν συμπληρώνεται υποχρεωτικά τριάδα':'no quota to fill'));assert(document.body.textContent.includes('A clear alternative'));assert(document.body.textContent.includes('Reader consequence without exaggeration'));
+  }
+  await act(async()=>document.querySelector('.nyra-topic-grid button').click());assert.deepEqual(selected,[0]);
+ }));
+ test(`empty editorial result gives its reason and no recommendation or selection action (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const d={...proposals(0,'empty'),discovery_policy:'nyra-discovery-0.2',no_topics_reason:'No sufficiently supported reader consequence.'};
+  await render({proposals:d,gr,busy:false,onSelect:()=>assert.fail('Must not select')});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'empty');assert.equal(document.querySelectorAll('button').length,0);assert(document.body.textContent.includes(d.no_topics_reason));assert(!document.body.textContent.includes(gr?'Συντακτική πρόταση:':'Editorial recommendation:'));assert(!document.body.textContent.includes(gr?'Μπορείς να επιλέξεις':'You may select'));
+ }));
+ test(`partial current-policy result shows bounded field diagnostics without a three-topic quota (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const d={...proposals(1,'partial'),discovery_policy:'nyra-discovery-0.2',rejected:[{input_index:1,reason:'INVALID_PROPOSAL',issues:[{field:'format',code:'INVALID_VALUE'},{field:'reader_importance',code:'EMPTY'}]}]};
+  await render({proposals:d,gr,busy:false,onSelect:()=>{}});assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'partial');assert(document.body.textContent.includes('format · INVALID_VALUE'));assert(document.body.textContent.includes('reader_importance · EMPTY'));assert(!document.body.textContent.includes(gr?'Λείπουν':'valid proposals are missing'));assert(document.body.textContent.includes(gr?'Δεν υπάρχει αξιόπιστη συντακτική σύσταση':'No reliable editorial recommendation'));
+ }));
+}

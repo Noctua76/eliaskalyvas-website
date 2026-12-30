@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {sourceURLKey} from '../supabase/functions/nyra-api/lib/source-url.mjs';
 import {assessProposals,validateProposals,proposeTopics} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import {extractEvidence} from '../supabase/functions/nyra-api/lib/api.mjs';
+import {judged,shortlist} from './proposal-fixture.mjs';
 const now=Date.parse('2026-12-29T12:00:00Z');
 const sources=[0,1,2].map(i=>({url:`https://news.example/event-${i}?id=${i}`,title:'Synthetic source '+i}));
-const topic=i=>({title:'Different topic '+i,sector:['work','investment','education'][i],what_happened:'Actual distinct event '+i,why_now:'Decision announced this week',reader_importance:'A consequence for readers',event_date:'2026-12-28',publication_date:'2026-12-29',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A connection',counterargument:'A credible alternative',format:'signal',source_urls:[sources[i].url]});
-const data=()=>({topics:[0,1,2].map(topic),recommendation:{topic_index:1,reason:'The strongest reader consequence, not a popularity measurement.'}});
+const topic=i=>judged({title:'Different topic '+i,sector:['work','investment','education'][i],what_happened:'Actual distinct event '+i,why_now:'Decision announced this week',reader_importance:'A consequence for readers',event_date:'2026-12-28',publication_date:'2026-12-29',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A connection',counterargument:'A credible alternative',format:'signal',source_urls:[sources[i].url]});
+const data=()=>shortlist([0,1,2].map(topic),{topic_index:1,reason:'The strongest reader consequence, not a popularity measurement.'});
 const assess=d=>assessProposals(d,sources,{now});
 const response=d=>({id:'synthetic',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'s',status:'completed',action:{type:'search',sources}},{type:'message',content:[{type:'output_text',text:JSON.stringify(d),annotations:[]}]}]});
 test('safe URL equivalence maps only verified resources, preserves meaningful URL distinctions',()=>{
@@ -45,12 +46,12 @@ test('missing, future, impossible and stale dates cannot masquerade as current d
   const d=data();d.topics[0].event_date=value;assert.equal(assess(d).rejected[0].reason,value===''?'INVALID_PROPOSAL':'UNVERIFIED_RECENCY');
  }
  const d=data();d.topics[0].event_date='2026-12-15';assert.equal(assess(d).rejected[0].reason,'UNDECLARED_DATE_EXPANSION');
- d.topics[0].discovery_window='30_days';assert.equal(assess(d).status,'complete');
+ d.topics[0].discovery_window='30_days';d.topics[0].ongoing_relevance='The announced measure is being implemented this week.';assert.equal(assess(d).status,'complete');
  d.topics[0].publication_date='2026-10-01';assert.equal(assess(d).rejected[0].reason,'UNVERIFIED_RECENCY');
 });
 test('a rejected recommendation never points to another accepted candidate by accident',()=>{
  const d=data();d.topics[1].source_urls=['https://fabricated.example/a'];const r=assess(d);assert.equal(r.recommendation,null);assert(r.diagnostics.includes('RECOMMENDATION_REQUIRES_VERIFIED_TOPIC'));
- const empty=assess({topics:[],recommendation:{topic_index:null,reason:''}});assert.equal(empty.status,'failed');assert.equal(empty.topics.length,0);
+ const empty=assess({topics:[],recommendation:{topic_index:null,reason:null},no_topics_reason:null});assert.equal(empty.status,'failed');assert.equal(empty.topics.length,0);
 });
 test('one bounded provider request returns partial diagnostic and accounting data without retry or drafting',async()=>{
  const d=data();d.topics[2].source_urls=['https://fabricated.example/a'];let calls=0;

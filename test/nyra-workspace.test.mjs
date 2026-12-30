@@ -7,6 +7,7 @@ import { usageCost, stageEstimate } from '../supabase/functions/nyra-api/lib/cos
 import { validateProposals } from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import { seal, unseal } from '../supabase/functions/nyra-api/lib/api.mjs';
 import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
+import {judged,shortlist} from './proposal-fixture.mjs';
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';
@@ -101,7 +102,7 @@ test('unknown provider charges retain reservations and stop until explicit conti
 });
 test('three current proposals require explicit owner selection before any article call',async()=>{
  const topics=[0,1,2].map(i=>({what_happened:'Synthetic actual event '+i,reader_importance:'Reader consequence',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',title:'Topic '+i,sector:['economy','politics','work'][i],why_now:'A dated development',event_date:'2026-12-28',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A consequence',counterargument:'A challenge',format:'signal',source_urls:[source+'?event='+i]}));
- const proposalOutput=output({topics,recommendation:{topic_index:1,reason:'Editorial reader value'}});proposalOutput.output.unshift({...report.output[0],action:{type:'search',sources:topics.map(t=>({url:t.source_urls[0]}))}});
+ const proposalOutput=output(shortlist(topics,{topic_index:1,reason:'Editorial reader value'}));proposalOutput.output.unshift({...report.output[0],action:{type:'search',sources:topics.map(t=>({url:t.source_urls[0]}))}});
  const s=await setup([proposalOutput],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:true,resume:true})).data.error,'WORK_PAUSED_OR_DONE');
@@ -257,7 +258,7 @@ test('policy reassessment is unavailable for accepted, current-policy, imported,
 test('partial proposals persist usable candidates, real costs and failure diagnostics, with no paid replay',async()=>{
  const topics=[0,1,2].map(i=>({title:'Candidate '+i,sector:'work',what_happened:'A separate event '+i,reader_importance:'A reader consequence',why_now:'Current decision',event_date:'2026-12-28',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'Thesis',original_angle:'Angle',counterargument:'Counterview',format:'signal',source_urls:[source+'?event='+i]}));
  const validSources=topics.map(t=>({url:t.source_urls[0]}));topics[2].source_urls=['https://fabricated.example/unsupported'];
- const response=output({topics,recommendation:{topic_index:0,reason:'Editorial merit'}});
+ const response=output(shortlist(topics,{topic_index:0,reason:'Editorial merit'}));
  response.output.unshift({type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:validSources}});
  const s=await setup([response],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
   let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
@@ -276,5 +277,46 @@ test('a failed discovery cannot be resumed through generic settings or silently 
   const before=JSON.stringify(w.steps),spent=w.spent;
   assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:false,resume:true})).data.error,'NEW_DISCOVERY_AUTHORIZATION_REQUIRED');
   const after=(await s.call('/work/'+w.id)).data;assert.equal(after.spent,spent);assert.equal(JSON.stringify(after.steps),before);assert.equal(s.requests.length,1);
+ }finally{await s.pg.close();}
+});
+
+test('one to three editorially qualified topics persist as complete without starting an article or replaying discovery',async()=>{
+ for(const count of [1,2,3]){
+  const topics=Array.from({length:count},(_,i)=>judged({title:'A supported new public decision '+i,sector:'work',what_happened:'An institution enacted a distinct rule '+i,reader_importance:'A real reader consequence',why_now:'Implementation begins now',event_date:'2026-12-28',publication_date:'2026-12-28',event_key:'decision '+i,discovery_window:'7_days',central_question:'Who can appeal?',provisional_thesis:'Appeal rights matter',original_angle:'Practical effects',counterargument:'Compliance cost',format:'signal',source_urls:[source+'?event='+i]}));
+  const result=output(shortlist(topics,{topic_index:0,reason:'The strongest reader consequence'}));result.output.unshift({type:'web_search_call',id:'s',status:'completed',action:{sources:topics.map(t=>({url:t.source_urls[0]}))}});
+  const s=await setup([result],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
+   let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+   assert.equal(w.state.stage,'selection');assert.equal(w.state.proposals.status,'complete');assert.equal(w.state.proposals.topics.length,count);assert.equal(w.state.drafts.length,0);assert.equal(w.steps[0].status,'completed');assert.equal(w.steps[0].error,null);assert.equal(s.requests.length,1);
+   assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',result).usd);
+   const snapshot=JSON.stringify(w);assert.equal((await s.call('/work/'+w.id+'/step',{seq:0})).data.seq,1);assert.equal(s.requests.length,1);
+   assert.equal((await s.call('/work/'+w.id+'/step',{seq:1})).data.error,'WORK_PAUSED_OR_DONE');assert.equal(s.requests.length,1);
+   assert.equal(JSON.stringify((await s.call('/work/'+w.id)).data),snapshot);
+   const selected=await s.create({selected_from:w.id,selected_index:0});assert.equal(selected.state.stage,'research');assert.equal(s.requests.length,1);
+  }finally{await s.pg.close();}
+ }
+});
+test('no suitable topics is a successful metered terminal result and cannot start writing or repeat a paid step',async()=>{
+ const result=output({topics:[],recommendation:{topic_index:null,reason:null},no_topics_reason:'No researched development has a sufficiently supported reader consequence.'});result.output.unshift(report.output[0]);
+ const s=await setup([result]);try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  assert.equal(w.state.stage,'selection');assert.equal(w.state.proposals.status,'empty');assert.equal(w.state.proposals.recommendation,null);assert.equal(w.steps[0].status,'completed');assert.equal(w.steps[0].error,null);assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',result).usd);assert.equal(w.state.drafts.length,0);
+  assert.equal((await s.create({selected_from:w.id,selected_index:0})).error,'INVALID_SELECTION');
+  await s.call('/work/'+w.id+'/step',{seq:0});await s.call('/work/'+w.id+'/step',{seq:1});await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:false,resume:true});assert.equal(s.requests.length,1);
+ }finally{await s.pg.close();}
+});
+test('field diagnostics persist without rejected payload and retain actual cost, history and no-replay guards',async()=>{
+ const invalid=judged({title:'confidential synthetic rejected value',format:'Signal'});const result=output(shortlist([invalid],{topic_index:0,reason:'Invalid candidate'}));result.output.unshift(report.output[0]);
+ const s=await setup([result]);try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  assert.equal(w.state.proposals.status,'failed');const rejected=w.state.proposals.rejected[0];assert(rejected.issues.some(v=>v.field==='format'&&v.code==='INVALID_VALUE'));assert(!JSON.stringify(rejected).includes('confidential'));assert.equal(w.steps[0].status,'failed');assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',result).usd);
+  const before=JSON.stringify(w.steps);await s.call('/work/'+w.id+'/step',{seq:0});assert.equal(s.requests.length,1);assert.equal(JSON.stringify((await s.call('/work/'+w.id)).data.steps),before);
+ }finally{await s.pg.close();}
+});
+test('malformed structured output persists only safe diagnostics while accounting for the single provider response',async()=>{
+ const result=structuredClone(report);result.output[1].content[0].text='confidential malformed body';
+ const s=await setup([result]);try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  assert.equal(w.state.stage,'error');assert.equal(w.steps[0].error,'INVALID_PROPOSALS');assert.deepEqual(w.state.proposal_diagnostics.issues,[{field:'response',code:'INVALID_JSON'}]);assert(!JSON.stringify(w).includes('confidential'));assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',result).usd);
+  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:false,resume:true})).data.error,'NEW_DISCOVERY_AUTHORIZATION_REQUIRED');assert.equal(s.requests.length,1);
  }finally{await s.pg.close();}
 });
