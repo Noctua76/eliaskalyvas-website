@@ -4,7 +4,7 @@ import { PROMPT_VERSION } from './instructions.mjs';
 import { MODELS, PRICE_DATE, usageCost, stageEstimate } from './costs.mjs';
 import { proposeTopics, ProposalValidationError, DISCOVERY_POLICY } from './proposals.mjs';
 import { emptyPresentation, validatePresentation, presentationStatus, presentationRightsTransition, TOPIC_LABELS, HASHTAG_LABELS } from './presentation.mjs';
-import { initialCommonsCitations, restoreCommonsImages } from './image-search.mjs';
+import { commonsFile, initialCommonsCitations, resolveTopicPreviewImages, restoreCommonsImages } from './image-search.mjs';
 const fail = code => { throw new Error(code); };
 const terminal = new Set(['done','selection','paused','error']);
 // Supabase Free workers have a 150s total lifetime across multiple requests.
@@ -126,9 +126,19 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
         const row=await checked(db.from('nyra_work').insert({owner_id:owner,title:kind==='topics'?'Επιλογές επικαιρότητας / Editorial shortlist':assignment.topic,kind,...config,state}).select('*').single());
         return reply(await withSteps(row));
       }
-      const match=path.match(/^\/work\/([\da-f-]+)(?:\/(step|settings|recover|revision|presentation|edit|reassess|initial-images))?$/);
+      const match=path.match(/^\/work\/([\da-f-]+)(?:\/(step|settings|recover|revision|presentation|edit|reassess|initial-images|topic-images))?$/);
       if(!match)fail('NOT_FOUND');let work=await getWork(match[1],owner);
       if(req.method==='GET'&&!match[2])return reply(await withSteps(work));
+      if(req.method==='GET'&&match[2]==='topic-images') {
+        if(work.kind!=='topics'||work.state.stage!=='selection')fail('NOT_FOUND');
+        const options={fetcher:sourceFetcher,signal:req.signal,now};
+        const params=new URL(req.url).searchParams;
+        if(!params.size)return reply({images:await resolveTopicPreviewImages(work.state.proposals,options)});
+        const index=params.get('topic'),file=params.get('file');
+        if(params.size!==2||!/^[0-2]$/.test(index||'')||!work.state.proposals?.topics?.[Number(index)]||!commonsFile(file))fail('INVALID_FIELDS');
+        const [image]=await resolveTopicPreviewImages({topics:[{source_urls:[file]}]},options);
+        return reply({image});
+      }
       if(req.method!=='POST')fail('NOT_FOUND');
       if(match[2]==='initial-images') {
         const citations=initialImageCitations(work);

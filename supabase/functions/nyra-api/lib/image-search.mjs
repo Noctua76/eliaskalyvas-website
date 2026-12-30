@@ -1,4 +1,5 @@
 import { imageUrl } from './presentation.mjs';
+import { sourceURLKey } from './source-url.mjs';
 
 export function publicImageLink(value) {
   if (typeof value !== 'string' || value.length > 2000) return '';
@@ -70,6 +71,17 @@ function commonsImage(url) {
   const image = new URL(url);
   return image.origin === 'https://upload.wikimedia.org' && image.pathname.startsWith('/wikipedia/commons/');
 }
+function commonsThumbnail(url) {
+  if (!url) return false;
+  const image = new URL(url);
+  return commonsImage(url) || (image.origin === 'https://thumb.wikimedia.org' && image.pathname.startsWith('/wikipedia/commons/thumb/'));
+}
+
+export function topicPreviewImage(value) {
+  const src = publicImageLink(value?.src), source_url = publicImageLink(value?.source_url);
+  if (!commonsThumbnail(src) || !commonsFile(source_url)) return null;
+  return { src, source_url, alt: label(value.alt) };
+}
 const plain = value => label(typeof value === 'string' ? value.replace(/<[^>]*>/g, ' ') : '');
 async function boundedJSON(response) {
   const reader = response.body?.getReader(); if (!reader) throw Error('EMPTY_METADATA');
@@ -119,11 +131,41 @@ export function restoreCommonsImages(citations, options) {
   return resolveCommonsImages({ requested: 3, returned: 0, candidates: [] }, citations, options);
 }
 
-async function resolveCommonsImages(existing, selected, { fetcher, signal, now }) {
+// Editorial illustrations are tied to the exact public story they illustrate,
+// so another story from the same publisher cannot inherit the image.
+const topicIllustrations = new Map([
+  ['https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude', 'File:Claude AI logo.png'],
+  ['https://apnews.com/article/ai-congress-hearing-amodei-zuckerberg-altman-musk-democrats-b4fd384c4003a33f806ebacef25f53f0', 'File:United States Capitol - west front edit.jpg'],
+]);
+
+export async function resolveTopicPreviewImages(proposals, options) {
+  const topics = Array.isArray(proposals?.topics) ? proposals.topics.slice(0, 3) : [];
+  const selections = topics.flatMap((topic, topic_index) => {
+    const sources = Array.isArray(topic?.source_urls) ? topic.source_urls : [];
+    const title = sources.map(url => topicIllustrations.get(sourceURLKey(url))).find(Boolean)
+      || sources.map(commonsFile).find(Boolean);
+    return title ? [{ title, topic_index }] : [];
+  });
+  const result = await resolveCommonsImages({ candidates: [] }, selections, { ...options, thumbnailWidth: 640 });
+  const images = topics.map(() => null);
+  for (const receipt of result.metadata_receipts) {
+    const candidate = receipt.candidate;
+    if (!candidate) continue;
+    images[receipt.topic_index] = topicPreviewImage({
+      src: candidate.thumbnail_url || candidate.image_url,
+      source_url: candidate.source_url,
+      alt: candidate.caption,
+    });
+  }
+  return images;
+}
+
+async function resolveCommonsImages(existing, selected, { fetcher, signal, now, thumbnailWidth }) {
   const receipts = await Promise.all(selected.map(async ({ title, ...provenance }) => {
     const base = { source_url: 'https://commons.wikimedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), ...provenance, retrieved_at: new Date(now()).toISOString(), status: 'unavailable' };
     const api = new URL('https://commons.wikimedia.org/w/api.php');
     for (const [k,v] of Object.entries({ action: 'query', prop: 'imageinfo', iiprop: 'url|size|sha1|extmetadata', titles: title, format: 'json' })) api.searchParams.set(k,v);
+    if (thumbnailWidth) api.searchParams.set('iiurlwidth', thumbnailWidth);
     try {
       const response = await fetcher(api.href, { method: 'GET', redirect: 'error', credentials: 'omit', headers: { Accept: 'application/json', 'User-Agent': 'NYRA-Editorial-Lab/0.9 (https://eliaskalyvas.gr)' }, signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(6000)]) });
       if (!response.ok || !/application\/json/i.test(response.headers.get('content-type') || '')) { await response.body?.cancel(); return { ...base, limitation: 'metadata_http_or_content_type' }; }
@@ -131,10 +173,11 @@ async function resolveCommonsImages(existing, selected, { fetcher, signal, now }
       const pages = Object.values(json.query?.pages || {}), page = pages.length === 1 ? pages[0] : null, info = page?.imageinfo?.[0];
       const image_url = publicImageLink(info?.url);
       if (!page || page.ns !== 6 || page.title?.replace(/_/g, ' ') !== title || page.missing !== undefined || !commonsImage(image_url) || !/^[a-f0-9]{40}$/i.test(info?.sha1 || '')) return { ...base, limitation: 'metadata_identity_mismatch' };
+      const thumbnail = thumbnailWidth ? publicImageLink(info.thumburl) : '';
       const meta = info.extmetadata || {}, field = name => plain(meta[name]?.value);
       const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))), b => b.toString(16).padStart(2, '0')).join('');
       return { ...base, status: 'captured', api_url: api.href, sha256,
-        candidate: { image_url, source_url: base.source_url, thumbnail_url: '', caption: field('ObjectName') || title, ...provenance, index_width: dimension(info.width), index_height: dimension(info.height), rights_status: 'UNVERIFIED', file_verified: false },
+        candidate: { image_url, source_url: base.source_url, thumbnail_url: commonsThumbnail(thumbnail) ? thumbnail : '', caption: field('ObjectName') || title, ...provenance, index_width: dimension(info.width), index_height: dimension(info.height), rights_status: 'UNVERIFIED', file_verified: false },
         declared_metadata: { creator: field('Artist'), license_name: field('LicenseShortName'), license_url: publicImageLink(meta.LicenseUrl?.value), attribution_required: field('AttributionRequired'), original_file_sha1: info.sha1.toLowerCase(), original_file_bytes: Number.isSafeInteger(info.size) && info.size > 0 ? info.size : null, warning: 'Source-declared metadata only. File bytes, visual suitability and final publication rights require separate verification.' } };
     } catch { return { ...base, limitation: 'metadata_unavailable' }; }
   }));

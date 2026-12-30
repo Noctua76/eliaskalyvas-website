@@ -69,6 +69,51 @@ test('workspace isolates owners, denies old paid endpoints, persists history and
  assert.equal((await s.call('/work',undefined,{Origin:'https://evil.test'})).status,403);
  }finally{await s.pg.close();}
 });
+test('topic previews return one source-bound Commons image per supported topic without a billable step',async()=>{
+ const articleSource='https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude?utm_source=preview';
+ const hearingSource='https://apnews.com/article/ai-congress-hearing-amodei-zuckerberg-altman-musk-democrats-b4fd384c4003a33f806ebacef25f53f0';
+ const receipts=[];
+ const s=await setup([], {sourceFetcher:async(rawURL,request)=>{
+  const url=new URL(rawURL),title=url.searchParams.get('titles');
+  receipts.push({origin:url.origin,path:url.pathname,thumbnail:url.searchParams.get('iiurlwidth'),title});
+  assert.equal(request.credentials,'omit');
+  assert.equal(request.redirect,'error');
+  return Response.json({query:{pages:{1:{ns:6,title,imageinfo:[{
+   url:'https://upload.wikimedia.org/wikipedia/commons/'+encodeURIComponent(title),
+   thumburl:'https://thumb.wikimedia.org/wikipedia/commons/thumb/'+encodeURIComponent(title),
+   sha1:'a'.repeat(40),width:1200,height:800,
+  }]}}}});
+ }});
+ try {
+  const w=await s.create({kind:'topics'});
+  const state={...w.state,stage:'selection',proposals:{status:'complete',topics:[
+   {title:'Claude preview',source_urls:[articleSource]},
+   {title:'No matching visual',source_urls:[articleSource.replace('19289096','1')]},
+   {title:'Congress preview',source_urls:[hearingSource]},
+  ]}};
+  await s.pg.query('update nyra_work set state=$1 where id=$2',[JSON.stringify(state),w.id]);
+  const path='/work/'+w.id;
+  const before=await s.call(path);
+  assert.equal((await s.call(path+'/topic-images',undefined,{Authorization:''})).status,401);
+  s.users.set(token,{id:other});
+  assert.equal((await s.call(path+'/topic-images')).status,404);
+  s.users.set(token,{id:owner});
+  assert.equal((await s.call(path+'/topic-images',{})).status,404);
+  assert.equal(receipts.length,0);
+  const result=await s.call(path+'/topic-images');
+  assert.equal(result.status,200);
+  assert.deepEqual(result.data.images.map(image=>image?.alt??null),['File:Claude AI logo.png',null,'File:United States Capitol - west front edit.jpg']);
+  assert(result.data.images[0].src.startsWith('https://thumb.wikimedia.org/wikipedia/commons/thumb/'));
+  assert.deepEqual(receipts.map(r=>[r.origin,r.path,r.thumbnail]),Array(2).fill(['https://commons.wikimedia.org','/w/api.php','640']));
+  const manual=await s.call(path+'/topic-images?'+new URLSearchParams({topic:'1',file:'https://commons.wikimedia.org/wiki/File:Alternative.jpg'}));
+  assert.equal(manual.data.image.alt,'File:Alternative.jpg');
+  assert.equal((await s.call(path+'/topic-images?'+new URLSearchParams({topic:'1',file:'https://example.org/Alternative.jpg'}))).status,400);
+  assert.equal(receipts.length,3);
+  assert.deepEqual(await s.call(path),before);
+  assert.equal(s.requests.length,0);
+  assert.equal((await s.call('/work')).data.work.length,1);
+ } finally { await s.pg.close(); }
+});
 test('initial article images resolve saved Commons citations for the Owner without touching history or the meter',async()=>{
  const imageNames=['Thinker','Server room','Duck rabbit'];
  const fileURL=name=>'https://commons.wikimedia.org/wiki/File:'+name.replaceAll(' ','_')+'.jpg';
