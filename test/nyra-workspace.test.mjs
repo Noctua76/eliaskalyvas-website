@@ -69,6 +69,49 @@ test('workspace isolates owners, denies old paid endpoints, persists history and
  assert.equal((await s.call('/work',undefined,{Origin:'https://evil.test'})).status,403);
  }finally{await s.pg.close();}
 });
+test('initial article images resolve saved Commons citations for the Owner without touching history or the meter',async()=>{
+ const imageNames=['Thinker','Server room','Duck rabbit'];
+ const fileURL=name=>'https://commons.wikimedia.org/wiki/File:'+name.replaceAll(' ','_')+'.jpg';
+ const metadataTitles=[];
+ const s=await setup([], {sourceFetcher:async(rawURL,request)=>{
+  const url=new URL(rawURL);
+  assert.equal(url.origin,'https://commons.wikimedia.org');
+  assert.equal(url.pathname,'/w/api.php');
+  assert.equal(request.redirect,'error');
+  const title=url.searchParams.get('titles');
+  metadataTitles.push(title);
+  return Response.json({query:{pages:{1:{ns:6,title,imageinfo:[{url:'https://upload.wikimedia.org/wikipedia/commons/'+encodeURIComponent(title),sha1:'a'.repeat(40),width:1200,height:800}]}}}});
+ }});
+ try {
+  const w=await s.create();
+  const research={prompt_version:'nyra-core-0.8',research_id:'initial-research',report:fileURL('Prose only'),
+   sources:[...imageNames,'Uncited','Search only'].map(name=>({url:fileURL(name),access:name==='Search only'?'search_result':'cited_by_research'})),
+   annotations:[...imageNames,'Search only','Citation only'].map(name=>({url:fileURL(name)})),
+   image_search:{candidates:[]}};
+  const state={...w.state,stage:'done',drafts:[{run:{id:'draft-one'},article,research},{run:{id:'draft-two'},article,research:{...research,annotations:[{url:fileURL('Uncited')}]}}]};
+  await s.pg.query('update nyra_work set state=$1 where id=$2',[JSON.stringify(state),w.id]);
+  const workPath='/work/'+w.id;
+  const before=(await s.call(workPath)).data;
+  assert.equal(before.can_restore_initial_images,true);
+  assert.equal((await s.call(workPath+'/initial-images',{}, {Authorization:''})).status,401);
+  s.users.set(token,{id:other});
+  assert.equal((await s.call(workPath+'/initial-images',{})).status,404);
+  s.users.set(token,{id:owner});
+  assert.deepEqual(metadataTitles,[]);
+  const restored=await s.call(workPath+'/initial-images',{url:'https://example.org/untrusted.jpg'});
+  assert.equal(restored.status,200);
+  assert.deepEqual(metadataTitles,imageNames.map(name=>'File:'+name+'.jpg'));
+  assert.equal(restored.data.image_search.returned,3);
+  for(const candidate of restored.data.image_search.candidates){
+   assert.equal(candidate.citation_research_id,'initial-research');
+   assert.equal(candidate.search_call_id,undefined);
+   assert.equal(candidate.rights_status,'UNVERIFIED');
+   assert.equal(candidate.file_verified,false);
+  }
+  assert.deepEqual((await s.call(workPath)).data,before);
+  assert.equal(s.requests.length,0);
+ } finally { await s.pg.close(); }
+});
 test('budget and row locking stop calls before billing, duplicates never charge twice',async()=>{
  const s=await setup([report]);try{
  const low=await s.create({budget:.1,model:'gpt-6-astra'});
