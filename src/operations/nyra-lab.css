@@ -5,8 +5,8 @@
   display:block;
   width:100%;
   aspect-ratio:1.91;
-  max-height:380px;
-  object-fit:cover;
+  object-fit:contain;
+  background:#090f15;
   margin-top:.75rem;
 }
 .nyra-image-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}.nyra-image-grid article{min-width:0;border:1px solid #547086;padding:1rem;border-radius:4px;overflow-wrap:anywhere}.nyra-image-grid h5{font-size:1rem;margin:0 0 .75rem}.nyra-image-grid img{display:block;width:100%;max-height:240px;object-fit:contain}.nyra-image-grid .nyra-actions{align-items:flex-start}.nyra-image-grid button[aria-pressed=true]{outline:2px solid #9d6a2a;outline-offset:2px}@media(max-width:850px){.nyra-image-grid{grid-template-columns:1fr}}
