@@ -39,3 +39,35 @@ test('switching work clears preview/selection, old work stays usable, and search
  assert.equal(document.querySelectorAll('img').length,0);assert.equal(document.querySelectorAll('[aria-pressed=true]').length,0);assert(document.body.textContent.includes('Επιστράφηκαν 0 από τις 3'));
  await render({...p,workId:'historical',draft:{...p.draft,run:{id:'old-draft'},research:{}}});assert(document.body.textContent.includes('Αυτή η παλαιότερη εργασία'));assert.equal(document.querySelectorAll('.nyra-image-grid article').length,0);
 }));
+test('restored images stay private and the share card previews the selected cover beside its text',async()=>mounted(async({render,click,dom})=>{
+ const p=props(),saved=[];
+ const candidates=[1,2,3].map(n=>({
+  image_url:`https://upload.wikimedia.org/wikipedia/commons/${n}.jpg`,
+  source_url:`https://commons.wikimedia.org/wiki/File:${n}.jpg`,
+  citation_research_id:'initial-research',caption:`Image ${n}`,
+ }));
+ p.draft.research={image_search:{candidates:[]}};
+ p.draft.presentation={...p.draft.presentation,share_title:'Sharing title',share_description:'Sharing description'};
+ p.restoreImages=async()=>({candidates});
+ p.onSave=async data=>saved.push(data);
+ await render(p);
+ assert.equal(document.querySelectorAll('.nyra-image-grid article').length,0);
+ await click('Ανάκτηση εικόνων από την πρώτη έρευνα · χωρίς χρέωση AI');
+ assert.equal(document.querySelectorAll('.nyra-image-grid article').length,3);
+ assert.equal(document.querySelectorAll('img').length,0);
+ await click('Επιλογή ως εξώφυλλο');
+ await click('Εμφάνιση εικόνας στην κάρτα');
+ const card=document.querySelector('.nyra-share-preview'),img=card.querySelector('img');
+ assert.equal(img.src,candidates[0].image_url);
+ assert.equal(img.referrerPolicy??img.getAttribute('referrerpolicy'),'no-referrer');
+ assert.equal(card.querySelector('h4').textContent,'Sharing title');
+ assert(card.textContent.includes('Sharing description'));
+ assert.equal(document.querySelector('input[type=checkbox]').checked,false);
+ assert.equal(saved.length,0);
+ await act(async()=>img.dispatchEvent(new dom.window.Event('error')));
+ assert.equal(card.querySelector('img'),null);
+ assert(card.textContent.includes('Η εικόνα δεν φορτώθηκε'));
+ await render({...p,workId:'another-work',restoreImages:undefined});
+ assert.equal(document.querySelectorAll('.nyra-image-grid article').length,0);
+ assert.equal(document.querySelector('.nyra-share-preview img'),null);
+}));

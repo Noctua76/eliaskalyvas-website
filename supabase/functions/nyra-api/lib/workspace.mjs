@@ -4,6 +4,7 @@ import { PROMPT_VERSION } from './instructions.mjs';
 import { MODELS, PRICE_DATE, usageCost, stageEstimate } from './costs.mjs';
 import { proposeTopics, ProposalValidationError, DISCOVERY_POLICY } from './proposals.mjs';
 import { emptyPresentation, validatePresentation, presentationStatus, presentationRightsTransition, TOPIC_LABELS, HASHTAG_LABELS } from './presentation.mjs';
+import { initialCommonsCitations, restoreCommonsImages } from './image-search.mjs';
 const fail = code => { throw new Error(code); };
 const terminal = new Set(['done','selection','paused','error']);
 // Supabase Free workers have a 150s total lifetime across multiple requests.
@@ -22,12 +23,16 @@ export function canReassessEditorialPolicy(work) {
     &&typeof draft.run.research_id==='string'&&review.run.research_id===draft.run.research_id&&work.state.research?.research_id===draft.run.research_id
     &&!(work.state.policy_reassessments||[]).some(r=>r.to_prompt===PROMPT_VERSION&&r.draft_id===draft.run.id);
 }
+function initialImageCitations(work) {
+  return work.kind==='article'&&!work.state.imported ? initialCommonsCitations(work.state.drafts?.[0]?.research) : [];
+}
 export function publicWork(work, steps = []) {
   const clean = value => Array.isArray(value) ? value.map(clean) : value && typeof value==='object' ? Object.fromEntries(Object.entries(value).filter(([k])=>!['ticket','owner_id'].includes(k)).map(([k,v])=>[k,clean(v)])) : value;
   const result = clean(work);
   if(result.state.drafts)result.state.drafts=result.state.drafts.map(d=>({...d,presentation:d.presentation||emptyPresentation(d.article)}));
   result.steps = steps;
   result.can_reassess_editorial_policy=canReassessEditorialPolicy(work);
+  result.can_restore_initial_images=initialImageCitations(work).length>0;
   const nextStage=result.can_reassess_editorial_policy?'review':['paused','error'].includes(work.state.stage)?work.state.resume_stage:work.state.stage;
   result.next_estimate = !nextStage||['done','selection'].includes(nextStage) ? 0 : stageEstimate(work.model,nextStage,work.state);
   result.price_date = PRICE_DATE;
@@ -121,10 +126,16 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
         const row=await checked(db.from('nyra_work').insert({owner_id:owner,title:kind==='topics'?'Επιλογές επικαιρότητας / Editorial shortlist':assignment.topic,kind,...config,state}).select('*').single());
         return reply(await withSteps(row));
       }
-      const match=path.match(/^\/work\/([\da-f-]+)(?:\/(step|settings|recover|revision|presentation|edit|reassess))?$/);
+      const match=path.match(/^\/work\/([\da-f-]+)(?:\/(step|settings|recover|revision|presentation|edit|reassess|initial-images))?$/);
       if(!match)fail('NOT_FOUND');let work=await getWork(match[1],owner);
       if(req.method==='GET'&&!match[2])return reply(await withSteps(work));
       if(req.method!=='POST')fail('NOT_FOUND');
+      if(match[2]==='initial-images') {
+        const citations=initialImageCitations(work);
+        if(!citations.length)fail('NOT_FOUND');
+        const image_search=await restoreCommonsImages(citations,{fetcher:sourceFetcher,signal:req.signal,now});
+        return reply({image_search:{requested:image_search.requested,returned:image_search.returned,candidates:image_search.candidates}});
+      }
       if(match[2]==='reassess') {
         // Explicit same-work review under a changed policy, never a replay of a
         // provider call or a reset of repair cycles, ledger or unknown costs.

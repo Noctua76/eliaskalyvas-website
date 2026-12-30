@@ -1,14 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { imageCandidates } from '../../supabase/functions/nyra-api/lib/image-search.mjs';
 
-export default function NyraImageCandidates({ gr, search, identity, selectedURL, onSelect }) {
+export default function NyraImageCandidates({ gr, search, selectedURL, onSelect, restoreImages }) {
  const [previews,setPreviews]=useState([]),[failed,setFailed]=useState([]);
- useEffect(()=>{setPreviews([]);setFailed([]);},[identity]);
- const candidates=imageCandidates(search);
+ const [restored,setRestored]=useState(null),[restoring,setRestoring]=useState(false),[restoreFailed,setRestoreFailed]=useState(false);
+ const original=imageCandidates(search),candidates=original.length ? original : imageCandidates(restored);
+ const canRestore=restoreImages && original.length===0 && candidates.length<3;
+ async function restore() {
+  setRestoring(true);
+  setRestoreFailed(false);
+  try { setRestored(await restoreImages()); }
+  catch { setRestoreFailed(true); }
+  finally { setRestoring(false); }
+ }
  return <section className="nyra-image-search" aria-label={gr?'Προτεινόμενες εικόνες εξωφύλλου':'Suggested cover images'}>
   <h4>{gr?'Επιλογή μίας εικόνας εξωφύλλου':'Choose one cover image'}</h4>
-  <p>{gr?'Οι εικόνες προέρχονται από αποτελέσματα αναζήτησης. Η άδεια χρήσης και το αρχείο κάθε εικόνας χρειάζονται έλεγχο. Η προεπισκόπηση φορτώνει εικόνα από εξωτερικό ιστότοπο μόνο όταν την επιλέξεις.':'Images come from search results. Each image’s usage rights and file need verification. Preview loads an image from an external website only when requested.'}</p>
-  {candidates.length<3&&<p role="status">{search?(gr?`Επιστράφηκαν ${candidates.length} από τις 3 ζητούμενες εικόνες.`:`${candidates.length} of 3 requested images returned.`):(gr?'Αυτή η παλαιότερη εργασία δεν περιλαμβάνει αποτελέσματα αναζήτησης εικόνων. Μπορείς να καταχωρίσεις εικόνα από δική σου πηγή παρακάτω.':'This older work has no image search results. You can enter an image from your own source below.')}</p>}
+  <p>{gr?'Έλεγξε την άδεια χρήσης και το αρχείο κάθε εικόνας. Η εικόνα φορτώνεται από την εξωτερική πηγή όταν ανοίγεις την προεπισκόπηση.':'Review each image file and its usage rights. The image loads from its external source when you open the preview.'}</p>
+  {candidates.length<3&&<p role="status">{(search||restored)?(gr?`Επιστράφηκαν ${candidates.length} από τις 3 ζητούμενες εικόνες.`:`${candidates.length} of 3 requested images returned.`):(gr?'Αυτή η παλαιότερη εργασία δεν περιλαμβάνει αποτελέσματα αναζήτησης εικόνων. Μπορείς να καταχωρίσεις εικόνα από δική σου πηγή παρακάτω.':'This older work has no image search results. You can enter an image from your own source below.')}</p>}
+  {canRestore&&<button type="button" disabled={restoring} onClick={restore}>{restoring
+    ? (gr?'Ανάκτηση εικόνων…':'Retrieving images…')
+    : (gr?'Ανάκτηση εικόνων από την πρώτη έρευνα · χωρίς χρέωση AI':'Retrieve images from the initial research · no AI charge')}</button>}
+  {restoreFailed&&<p role="alert">{gr?'Η ανάκτηση εικόνων δεν ολοκληρώθηκε. Μπορείς να δοκιμάσεις ξανά.':'Image retrieval failed. You can try again.'}</p>}
   <div className="nyra-image-grid">{candidates.map((c,i)=><article key={c.image_url}>
    <h5>{gr?`Εικόνα ${i+1}`:`Image ${i+1}`}</h5>
    <p>{c.caption||(gr?'Χωρίς περιγραφή από την πηγή.':'No description returned by the source.')}</p>

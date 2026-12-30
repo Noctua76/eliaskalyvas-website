@@ -2,15 +2,15 @@ import React, {useEffect,useState} from 'react';
 import {emptyPresentation as base,imageUrl} from '../../supabase/functions/nyra-api/lib/presentation.mjs';
 import {stageImageCover} from '../../supabase/functions/nyra-api/lib/image-search.mjs';
 import NyraImageCandidates from './NyraImageCandidates.jsx';
-export default function NyraPresentation({gr,workId,draft,index,busy,status,onSave}){
+export default function NyraPresentation({gr,workId,draft,index,busy,status,onSave,restoreImages}){
  const [value,setValue]=useState(()=>({...base(draft.article),...draft.presentation}));
- const [tags,setTags]=useState(value.tags.join(', ')),[hashtags,setHashtags]=useState(value.hashtags.join(' ')),[message,setMessage]=useState(''),[preview,setPreview]=useState(false);
+ const [tags,setTags]=useState(value.tags.join(', ')),[hashtags,setHashtags]=useState(value.hashtags.join(' ')),[message,setMessage]=useState(''),[preview,setPreview]=useState('closed');
  const [imageDetails,setImageDetails]=useState(false);
- useEffect(()=>{const next={...base(draft.article),...draft.presentation};setValue(next);setTags(next.tags.join(', '));setHashtags(next.hashtags.join(' '));setPreview(false);},[workId,draft.run.id,draft.presentation?.revision]);
+ useEffect(()=>{const next={...base(draft.article),...draft.presentation};setValue(next);setTags(next.tags.join(', '));setHashtags(next.hashtags.join(' '));setPreview('closed');},[workId,draft.run.id,draft.presentation?.revision]);
  useEffect(()=>{setMessage('');setImageDetails(false);},[workId,draft.run.id]);
  const set=(key,v)=>{setValue(p=>({...p,[key]:v}));setMessage('');};
- const cover=(key,v)=>{setValue(p=>({...p,cover:{...p.cover,[key]:v,...(key==='rights_confirmed'?{}:{rights_confirmed:false})}}));setPreview(false);setMessage('');};
- const chooseImage=c=>{setValue(p=>({...p,cover:stageImageCover(c)}));setPreview(false);setImageDetails(true);setMessage(gr?'Η εικόνα επιλέχθηκε τοπικά. Έλεγξε τα δικαιώματα, συμπλήρωσε αναφορά και εναλλακτικό κείμενο και αποθήκευσε την παρουσίαση.':'Image selected locally. Review rights, complete attribution and alternative text, then save the presentation.');};
+ const cover=(key,v)=>{setValue(p=>({...p,cover:{...p.cover,[key]:v,...(key==='rights_confirmed'?{}:{rights_confirmed:false})}}));if(key==='image_url')setPreview('closed');setMessage('');};
+ const chooseImage=c=>{setValue(p=>({...p,cover:stageImageCover(c)}));setPreview('closed');setImageDetails(true);setMessage(gr?'Η εικόνα επιλέχθηκε τοπικά. Έλεγξε τα δικαιώματα, συμπλήρωσε αναφορά και εναλλακτικό κείμενο και αποθήκευσε την παρουσίαση.':'Image selected locally. Review rights, complete attribution and alternative text, then save the presentation.');};
  const tagList=tags.split(',').map(s=>s.trim()).filter(Boolean),hashList=hashtags.split(/[\s,]+/u).filter(Boolean);
  const lang=draft.assignment.language,topics=status?.topic_labels?.[lang]||[],suggestions=status?.hashtag_labels?.[lang]||[];
  function addTag(t){if(!tagList.includes(t))setTags([...tagList,t].join(', '));}
@@ -33,7 +33,8 @@ export default function NyraPresentation({gr,workId,draft,index,busy,status,onSa
    {textField('share_text',gr?'Κείμενο κοινοποίησης (χωρίς hashtags ή δημόσιο σύνδεσμο)':'Share text (without hashtags or a public link)',2000,4)}
    <button type="button" onClick={copy}>{gr?'Αντιγραφή κειμένου και hashtags':'Copy text and hashtags'}</button>
    {textField('image_brief',gr?'Περιγραφή αντιπροσωπευτικής εικόνας / όροι αναζήτησης':'Representative image brief / search terms',1500,3)}
-   <NyraImageCandidates gr={gr} search={draft.research?.image_search} identity={workId+':'+draft.run.id} selectedURL={value.cover.image_url} onSelect={chooseImage} />
+   <NyraImageCandidates key={workId+':'+draft.run.id} gr={gr} search={draft.research?.image_search}
+     selectedURL={value.cover.image_url} onSelect={chooseImage} restoreImages={restoreImages} />
    <details open={imageDetails} onToggle={e=>setImageDetails(e.currentTarget.open)}><summary>{gr?'Εικόνα, πηγή και δικαίωμα χρήσης':'Image, source and permission to use'}</summary>
     <p>{gr?'Επίλεξε μία από τις εικόνες της αναζήτησης ή συμπλήρωσε εικόνα από δική σου πηγή. Η επιλογή δεν πιστοποιεί άδεια χρήσης και δεν αποθηκεύει το αρχείο. Η επιβεβαίωση παρακάτω καταγράφει τον δικό σου έλεγχο.':'Choose one search result or enter an image from your own source. Selection does not verify a license or store the image file. The confirmation below records your own review.'}</p>
     <div className="nyra-fields">
@@ -46,11 +47,20 @@ export default function NyraPresentation({gr,workId,draft,index,busy,status,onSa
      {imageField('caption',gr?'Λεζάντα / απαιτούμενη αναφορά':'Caption / required attribution',1000)}
      <label>{gr?'Βάση δικαιώματος για τη συγκεκριμένη εικόνα':'Rights basis for this exact image'}<select value={value.cover.rights_basis||''} onChange={e=>cover('rights_basis',e.target.value||null)}><option value="">—</option>{['licensed','permission','owned','public_domain'].map(b=><option key={b} value={b}>{b}</option>)}</select></label>
      <label className="nyra-check"><input type="checkbox" checked={value.cover.rights_confirmed} onChange={e=>cover('rights_confirmed',e.target.checked)} />{gr?'Έλεγξα ότι επιτρέπεται η συγκεκριμένη χρήση και ότι έχουν συμπληρωθεί τα στοιχεία αναφοράς.':'I checked that this use is permitted and the required attribution is recorded.'}</label>
-     {value.cover.image_url&&<button type="button" onClick={()=>setPreview(p=>!p)}>{gr?'Προεπισκόπηση εξωτερικής εικόνας':'Preview external image'}</button>}
-     {preview&&safeImage&&<img className="nyra-cover-preview" src={safeImage} alt={value.cover.alt} referrerPolicy="no-referrer" loading="lazy" />}
     </div>
    </details>
-   <div className="nyra-share-preview"><small>{gr?'Προσχέδιο προεπισκόπησης — χωρίς δημόσιο σύνδεσμο':'Draft preview — no public link'}</small><h4>{value.share_title||draft.article.title}</h4><p>{value.share_description}</p><p>{hashList.join(' ')}</p></div>
+   <section className="nyra-share-preview" aria-label={gr?'Προεπισκόπηση κοινοποίησης':'Share preview'}>
+    <small>{gr?'Προσχέδιο προεπισκόπησης — χωρίς δημόσιο σύνδεσμο':'Draft preview — no public link'}</small>
+    {preview==='open'&&safeImage&&<img className="nyra-cover-preview" src={safeImage} alt={value.cover.alt}
+      referrerPolicy="no-referrer" onError={()=>setPreview('failed')} />}
+    {preview==='failed'&&<p role="status">{gr?'Η εικόνα δεν φορτώθηκε από την εξωτερική πηγή.':'The image could not load from its external source.'}</p>}
+    <h4>{value.share_title||draft.article.title}</h4>
+    <p>{value.share_description}</p>
+    <p>{hashList.join(' ')}</p>
+    {safeImage&&<button type="button" aria-pressed={preview==='open'} onClick={()=>setPreview(p=>p==='open'?'closed':'open')}>
+      {preview==='open' ? (gr?'Απόκρυψη εικόνας':'Hide image') : (gr?'Εμφάνιση εικόνας στην κάρτα':'Show image in card')}
+    </button>}
+   </section>
    <button type="submit">{gr?'Αποθήκευση παρουσίασης — χωρίς χρέωση AI':'Save presentation — no AI charge'}</button>
   </fieldset></form>
   {message&&<p role="status">{message}</p>}
