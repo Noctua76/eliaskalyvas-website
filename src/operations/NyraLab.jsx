@@ -63,7 +63,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
   const r=proposals.recommendation;
   const recommendation=Number.isInteger(r?.topic_index)&&r.topic_index>=0&&r.topic_index<topics.length&&typeof r.reason==='string'&&r.reason.trim()?r:null;
   // Historical/inconsistent records must never be displayed as fully prioritized.
-  const currentPolicy=proposals.discovery_policy==='nyra-discovery-0.2';
+  const currentPolicy=['nyra-discovery-0.2','nyra-discovery-0.3'].includes(proposals.discovery_policy);
   const empty=currentPolicy&&proposals.status==='empty'&&!topics.length&&!recommendation&&typeof proposals.no_topics_reason==='string'&&proposals.no_topics_reason.trim();
   const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
   const selectable=state==='complete'||state==='partial';
@@ -78,6 +78,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
       :(gr?'Αποτυχία αναζήτησης: καμία έγκυρη πρόταση. Δεν υπάρχει διαθέσιμο θέμα για επιλογή.':'Discovery failed: no valid proposals. No topic is available for selection.')}</p>
     {state==='empty'&&<p>{proposals.no_topics_reason}</p>}
     {currentPolicy&&selectable&&<p>{gr?'Επιλέγονται έως τρία ουσιαστικά θέματα· δεν συμπληρώνεται υποχρεωτικά τριάδα.':'Up to three substantive developments are selected; there is no quota to fill.'}</p>}
+    {selectable&&<p className="nyra-meta">{gr?'Διάβασε τι αλλάζει για τον αναγνώστη πριν επιλέξεις. Το άνοιγμα της προεπισκόπησης δεν ξεκινά συγγραφή ή χρεώσιμη αναζήτηση.':'Read what changes for the reader before choosing. Opening a preview does not start writing or a paid search.'}</p>}
     {!currentPolicy&&state==='partial'&&topics.length<3&&<p>{gr?`Λείπουν ${3-topics.length} έγκυρες προτάσεις από το ζητούμενο σύνολο των τριών.`:`${3-topics.length} valid proposals are missing from the requested set of three.`}</p>}
     {selectable&&!recommendation&&<p role="status">{gr?'Δεν υπάρχει αξιόπιστη συντακτική σύσταση. Τα διαθέσιμα θέματα δεν έχουν προτεραιοποιηθεί.':'No reliable editorial recommendation is available. The retained topics have not been ranked.'}</p>}
     {selectable&&recommendation&&<p><strong>{gr?'Συντακτική πρόταση: ':'Editorial recommendation: '}{topics[recommendation.topic_index].title}</strong> — {recommendation.reason}</p>}
@@ -89,22 +90,40 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
         <h3>{t.title}</h3>
         {images===null ? <p className="nyra-meta">{gr?'Φόρτωση εικόνας…':'Loading image…'}</p>
           : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(i,file):undefined} />}
-        {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
-        {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
-        {t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}
-        {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
-        {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
-        {t.what_happened&&<p>{t.what_happened}</p>}
-        {t.reader_importance&&<p><strong>{gr?'Για τον αναγνώστη: ':'Why it matters: '}</strong>{t.reader_importance}</p>}
-        {t.publication_date&&<p>{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date} · {t.discovery_window==='30_days'?(gr?'Επέκταση στις 30 ημέρες':'Expanded to 30 days'):(gr?'Τελευταίες 7 ημέρες':'Last 7 days')}</p>}
-        <p><strong>{gr?'Γιατί τώρα: ':'Why now: '}</strong>{t.why_now}</p>
-        <p>{t.central_question}</p>
-        <p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p>
-        <p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p>
-        <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
-        <ul>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul>
-        <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
-        <button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+        <details className="nyra-topic-preview" open>
+          <summary>{gr?'Προεπισκόπηση θέματος':'Topic preview'}</summary>
+          <section data-preview-field="reader-impact">
+            <h4>{gr?'Τι σημαίνει για τον αναγνώστη':'What it means for the reader'}</h4>
+            {t.impact_status&&<p className="nyra-meta">{t.impact_status==='current'?(gr?'Τρέχουσα επίδραση':'Current impact'):t.impact_status==='conditional'?(gr?'Μελλοντική επίδραση / υπό προϋποθέσεις':'Future / conditional impact'):(gr?'Υπό παρακολούθηση':'Under monitoring')}</p>}
+            <p>{t.reader_importance||(gr?'Δεν έχει αποθηκευτεί πρακτικός αντίκτυπος για αυτή την πρόταση.':'No reader impact was saved for this proposal.')}</p>
+          </section>
+          <section data-preview-field="opening">
+            <h4>{gr?'Προτεινόμενο άνοιγμα':'Proposed opening'}</h4>
+            <p>{t.proposed_opening||(gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα σε αυτή την παλαιότερη πρόταση. Δεν δημιουργείται νέο κείμενο κατά την προεπισκόπηση.':'No proposed opening was saved in this older proposal. Previewing does not generate new text.')}</p>
+          </section>
+          <section data-preview-field="event">
+            <h4>{gr?'Τι συνέβη και γιατί τώρα':'What happened and why now'}</h4>
+            <p>{t.what_happened}</p>
+            <p>{t.why_now}</p>
+            {t.event_date&&<p className="nyra-meta">{gr?'Ημερομηνία εξέλιξης: ':'Event date: '}{t.event_date}</p>}
+            {t.publication_date&&<p className="nyra-meta">{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date}</p>}
+            <ul aria-label={gr?'Βασικές πηγές':'Key sources'}>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul>
+          </section>
+          <details className="nyra-topic-reasoning">
+            <summary>{gr?'Συντακτικό σκεπτικό':'Editorial rationale'}</summary>
+            {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
+            {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
+            {t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}
+            {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
+            {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
+            <p>{t.central_question}</p>
+            <p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p>
+            <p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p>
+            <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
+          </details>
+          <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
+          <button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+        </details>
       </article>;
     })}</div>}
     {proposals.rejected?.length>0&&<details><summary>{gr?'Προτάσεις που απορρίφθηκαν':'Rejected candidates'}</summary><ul>{proposals.rejected.map(r=><li key={r.input_index}>{r.title||`${gr?'Πρόταση':'Candidate'} ${r.input_index+1}`} · {r.reason}{r.issues?.length>0&&<ul>{r.issues.map((v,i)=><li key={i}>{v.field} · {v.code}</li>)}</ul>}</li>)}</ul></details>}

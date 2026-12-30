@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
+import {readerProposals,readerTopics} from './fixtures/nyra-reader-preview.mjs';
 const require=createRequire(import.meta.url);
 let dir,Results,Lab;
 before(async()=>{
@@ -27,6 +28,62 @@ async function mounted(run,fetcher=async()=>{throw new Error('UNEXPECTED_NETWORK
   await run({render,dom});
  }finally{if(root)await act(async()=>root.unmount());Object.assign(globalThis,old);dom.window.close();}
 }
+for(const gr of [true,false]){
+ test(`reader preview shows title, impact, opening, dated event and sources before selection; toggling is local (${gr?'GR':'EN'})`,async()=>mounted(async({render,dom})=>{
+  const selected=[],data=structuredClone(readerProposals),before=JSON.stringify(data);
+  await render({proposals:data,gr,busy:false,onSelect:i=>selected.push(i),images:[]});
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'complete');
+  const cards=[...document.querySelectorAll('.nyra-topic-grid>article')];assert.equal(cards.length,2);
+  for(const [i,card]of cards.entries()){
+   const t=data.topics[i],preview=card.querySelector('.nyra-topic-preview');assert(preview.open);
+   assert.equal(card.querySelector('h3').textContent,t.title);
+   assert(card.querySelector('[data-preview-field=reader-impact]').textContent.includes(t.reader_importance));
+   assert(card.querySelector('[data-preview-field=opening]').textContent.includes(t.proposed_opening));
+   const event=card.querySelector('[data-preview-field=event]');assert(event.textContent.includes(t.what_happened));assert(event.textContent.includes(t.why_now));assert(event.textContent.includes(t.event_date));assert(event.textContent.includes(t.publication_date));
+   const link=event.querySelector('a');assert.equal(link.href,t.source_urls[0]);assert.equal(link.rel,'noopener noreferrer');
+   for(const field of card.querySelectorAll('[data-preview-field]'))assert(field.compareDocumentPosition(card.querySelector('button'))&dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+   await act(async()=>preview.querySelector(':scope>summary').click());assert.equal(preview.open,false);
+   await act(async()=>preview.querySelector(':scope>summary').click());assert.equal(preview.open,true);
+   assert(preview.textContent.includes(t.proposed_opening));
+  }
+  assert.deepEqual(selected,[]);assert.equal(JSON.stringify(data),before);
+  assert(document.body.textContent.includes(data.recommendation.reason));
+  await act(async()=>cards[1].querySelector('button').click());assert.deepEqual(selected,[1]);
+ }));
+ test(`legacy records disclose missing opening without generating or rewriting them (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const d=proposals(1,'partial'),before=JSON.stringify(d);await render({proposals:d,gr,busy:false,onSelect:()=>{},images:[]});
+  assert(document.body.textContent.includes(gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα':'No proposed opening was saved'));
+  assert.equal(JSON.stringify(d),before);assert.equal(document.querySelectorAll('.nyra-topic-preview').length,1);
+ }));
+}
+test('a conditional impact is displayed with its prerequisite before selection, without HTML execution',async()=>mounted(async({render})=>{
+ const d={...structuredClone(readerProposals),topics:[structuredClone(readerTopics[2])],recommendation:null,status:'partial'};
+ d.topics[0].proposed_opening='<img src=x onerror=alert(1)> A synthetic opening';
+ await render({proposals:d,gr:false,busy:false,onSelect:()=>{},images:[]});
+ assert(document.querySelector('[data-preview-field=reader-impact]').textContent.includes(d.topics[0].impact_condition));
+ assert(document.body.textContent.includes('Future / conditional impact'));assert.equal(document.querySelectorAll('img').length,0);
+ assert(document.querySelector('[data-preview-field=opening]').textContent.includes('<img src=x onerror=alert(1)>'));
+}));
+test('opening, closing, and reopening a saved preview preserves cost/history and makes GET requests only',async()=>{
+ const work={id:'synthetic-reader-work',title:'Saved reader-first shortlist',kind:'topics',model:'gpt-6.1-sol',budget:3,spent:.210926,seq:1,active_seq:null,auto_repairs:false,created_at:'2026-12-30T12:00:00Z',steps:[{seq:0,stage:'proposals',model:'gpt-6.1-sol',status:'complete',cost:.210926,usage:{input_tokens:100,output_tokens:100}}],state:{assignment:{language:'gr'},stage:'selection',proposals:structuredClone(readerProposals),drafts:[]}},before=JSON.stringify(work),requests=[];
+ await mounted(async({render})=>{
+  await render({lang:'el',token:async()=>'synthetic-token',onUnauthorized:()=>{}},Lab);
+  const open=async()=>act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent===work.title).click());
+  await open();const first=document.querySelector('.nyra-topic-preview');assert(first.open);
+  await act(async()=>first.querySelector(':scope>summary').click());assert.equal(first.open,false);
+  await act(async()=>first.querySelector(':scope>summary').click());assert.equal(first.open,true);
+  await open();
+  assert(document.querySelector('[data-preview-field=opening]').textContent.includes(readerTopics[0].proposed_opening));
+  assert.equal(document.querySelectorAll('.nyra-topic-grid>article').length,2);assert(document.body.textContent.includes('$0.2109'));
+  assert(requests.every(r=>r.method==='GET'));assert(!requests.some(r=>/\/step|\/settings|\/recover|\/reassess/.test(r.url)));assert.equal(JSON.stringify(work),before);
+ },async(url,init)=>{
+  requests.push({url,method:init.method});assert.equal(init.method,'GET');
+  if(url.endsWith('/status'))return Response.json({});if(url.endsWith('/work'))return Response.json({work:[work]});
+  if(url.endsWith('/work/'+work.id))return Response.json(structuredClone(work));
+  if(url.endsWith('/topic-images'))return Response.json({images:[]});
+  throw Error('UNEXPECTED_NETWORK_TARGET');
+ });
+});
 for(const gr of [true,false]){
  test(`complete has three selectable topics and an actual editorial recommendation (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
   const selected=[],data=proposals(3,'complete',{topic_index:1,reason:'Editorial merit, not measured popularity'}),before=JSON.stringify(data);
