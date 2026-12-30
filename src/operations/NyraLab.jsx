@@ -4,6 +4,7 @@ import './nyra-lab.css';
 import NyraFinalPublication from './NyraFinalPublication.jsx';
 import NyraPresentation from './NyraPresentation.jsx';
 import { callAdmittedStep } from './nyra-workflow.mjs';
+import { topicPreviewImage } from '../../supabase/functions/nyra-api/lib/image-search.mjs';
 const MODELS=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
 const names={'gpt-6.1-sol':'GPT-6.1 Sol','gpt-6-astra':'GPT-6 Astra','gpt-6-luna':'GPT-6 Luna'};
 const usd=n=>'$'+Number(n||0).toFixed(4);
@@ -24,7 +25,40 @@ export function ResearchText({ text, annotations }) {
   return <div className="nyra-research-text">{parts}</div>;
 }
 // Presentation of server-validated candidates only; never fetches or starts work.
-export function TopicProposalResults({proposals,gr,busy,onSelect}) {
+function TopicImagePreview({ image, gr, onLookup }) {
+  const [file,setFile]=useState(''),[manualImage,setManualImage]=useState(null);
+  const [failedSrc,setFailedSrc]=useState(null),[loading,setLoading]=useState(false),[lookupFailed,setLookupFailed]=useState(false);
+  const preview=manualImage||image;
+  async function lookup(event) {
+    event.preventDefault();
+    setLoading(true);
+    setLookupFailed(false);
+    try {
+      const next=topicPreviewImage(await onLookup(file.trim()));
+      if (!next) throw Error('IMAGE_UNAVAILABLE');
+      setFailedSrc(null);
+      setManualImage(next);
+    } catch { setLookupFailed(true); }
+    finally { setLoading(false); }
+  }
+  if (!preview || preview.src===failedSrc) return <>
+    <p className="nyra-meta">{gr?'Δεν βρέθηκε κατάλληλη εικόνα.':'No suitable image was found.'}</p>
+    {onLookup&&<details>
+      <summary>{gr?'Προεπισκόπηση από Wikimedia Commons':'Preview from Wikimedia Commons'}</summary>
+      <form onSubmit={lookup}>
+        <label>{gr?'Σύνδεσμος σελίδας αρχείου':'File page URL'}<input type="url" maxLength={2000} value={file} onChange={event=>setFile(event.target.value)} required /></label>
+        <button type="submit" disabled={loading}>{loading?(gr?'Φόρτωση…':'Loading…'):(gr?'Εμφάνιση εικόνας':'Show image')}</button>
+      </form>
+      {lookupFailed&&<p role="status">{gr?'Η εικόνα δεν είναι διαθέσιμη. Έλεγξε τον σύνδεσμο προς τη σελίδα αρχείου του Wikimedia Commons.':'Image unavailable. Check the link to the Wikimedia Commons file page.'}</p>}
+    </details>}
+  </>;
+  return <figure className="nyra-topic-image">
+    <img src={preview.src} alt={preview.alt} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailedSrc(preview.src)} />
+    <figcaption>{sourceLink({url:preview.source_url},gr?'Πηγή εικόνας':'Image source')}</figcaption>
+  </figure>;
+}
+
+export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageLookup}) {
   const topics=Array.isArray(proposals.topics)?proposals.topics:[];
   const r=proposals.recommendation;
   const recommendation=Number.isInteger(r?.topic_index)&&r.topic_index>=0&&r.topic_index<topics.length&&typeof r.reason==='string'&&r.reason.trim()?r:null;
@@ -48,7 +82,31 @@ export function TopicProposalResults({proposals,gr,busy,onSelect}) {
     {selectable&&!recommendation&&<p role="status">{gr?'Δεν υπάρχει αξιόπιστη συντακτική σύσταση. Τα διαθέσιμα θέματα δεν έχουν προτεραιοποιηθεί.':'No reliable editorial recommendation is available. The retained topics have not been ranked.'}</p>}
     {selectable&&recommendation&&<p><strong>{gr?'Συντακτική πρόταση: ':'Editorial recommendation: '}{topics[recommendation.topic_index].title}</strong> — {recommendation.reason}</p>}
     {proposals.created_at&&<p>{gr?'Έρευνα: ':'Researched: '}{new Date(proposals.created_at).toLocaleString()}</p>}
-    {selectable&&<div className="nyra-topic-grid">{topics.map((t,i)=><article key={i}><p className="ops-eyebrow">{t.sector} · {t.event_date}</p><h3>{t.title}</h3>{t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}{t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}{t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}{t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}{t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}{t.what_happened&&<p>{t.what_happened}</p>}{t.reader_importance&&<p><strong>{gr?'Για τον αναγνώστη: ':'Why it matters: '}</strong>{t.reader_importance}</p>}{t.publication_date&&<p>{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date} · {t.discovery_window==='30_days'?(gr?'Επέκταση στις 30 ημέρες':'Expanded to 30 days'):(gr?'Τελευταίες 7 ημέρες':'Last 7 days')}</p>}<p><strong>{gr?'Γιατί τώρα: ':'Why now: '}</strong>{t.why_now}</p><p>{t.central_question}</p><p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p><p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p><p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p><ul>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul><p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p><button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button></article>)}</div>}
+    {selectable&&<div className="nyra-topic-grid">{topics.map((t,i)=>{
+      const preview=topicPreviewImage(images?.[i]);
+      return <article key={i}>
+        <p className="ops-eyebrow">{t.sector} · {t.event_date}</p>
+        <h3>{t.title}</h3>
+        {images===null ? <p className="nyra-meta">{gr?'Φόρτωση εικόνας…':'Loading image…'}</p>
+          : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(i,file):undefined} />}
+        {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
+        {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
+        {t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}
+        {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
+        {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
+        {t.what_happened&&<p>{t.what_happened}</p>}
+        {t.reader_importance&&<p><strong>{gr?'Για τον αναγνώστη: ':'Why it matters: '}</strong>{t.reader_importance}</p>}
+        {t.publication_date&&<p>{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date} · {t.discovery_window==='30_days'?(gr?'Επέκταση στις 30 ημέρες':'Expanded to 30 days'):(gr?'Τελευταίες 7 ημέρες':'Last 7 days')}</p>}
+        <p><strong>{gr?'Γιατί τώρα: ':'Why now: '}</strong>{t.why_now}</p>
+        <p>{t.central_question}</p>
+        <p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p>
+        <p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p>
+        <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
+        <ul>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul>
+        <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
+        <button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+      </article>;
+    })}</div>}
     {proposals.rejected?.length>0&&<details><summary>{gr?'Προτάσεις που απορρίφθηκαν':'Rejected candidates'}</summary><ul>{proposals.rejected.map(r=><li key={r.input_index}>{r.title||`${gr?'Πρόταση':'Candidate'} ${r.input_index+1}`} · {r.reason}{r.issues?.length>0&&<ul>{r.issues.map((v,i)=><li key={i}>{v.field} · {v.code}</li>)}</ul>}</li>)}</ul></details>}
     {state==='partial'&&<p>{gr?'Μπορείς να επιλέξεις ένα από τα διατηρημένα θέματα.':'You may select a retained candidate.'}</p>}
     {state!=='complete'&&<p>{gr?'Δεν γίνεται αυτόματη χρεώσιμη επανάληψη. Νέα αναζήτηση απαιτεί χωριστή έγκριση χρεώσιμης ανάθεσης.':'No automatic paid retry is performed. A new search requires separate approval of a paid assignment.'}</p>}
@@ -62,19 +120,31 @@ export default function NyraLab({lang,token,onUnauthorized}) {
   const [model,setModel]=useState('gpt-6.1-sol'),[budget,setBudget]=useState('3'),[auto,setAuto]=useState(false);
   const [work,setWork]=useState(null),[history,setHistory]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(null),[version,setVersion]=useState(-1),[revision,setRevision]=useState('');
   const [cooldown,setCooldown]=useState(0);
+  const [topicPreviews,setTopicPreviews]=useState(null);
   const phaseNames={research:gr?'Έρευνα':'Research',evidence:gr?'Ανάκτηση πηγών':'Source retrieval',draft:gr?'Συγγραφή':'Writing',review:gr?'Έλεγχος':'Review',proposals:gr?'Προτάσεις θεμάτων':'Topic proposals',paused:gr?'Αναμονή έγκρισης διόρθωσης':'Awaiting repair approval',done:gr?'Ολοκληρώθηκε':'Completed',selection:gr?'Επιλογή θέματος':'Choose a topic',error:gr?'Διακοπή':'Stopped'};
   const drafts=work?.state.drafts||[],current=version<0?drafts.at(-1):drafts[version],research=work?.state.research;
+  const topicProposals=work?.state.proposals,topicWorkId=work?.kind==='topics'&&work.state.stage==='selection'?work.id:null;
   const api=operationsConfig.supabaseUrl+'/functions/v1/nyra-api';
   const errors={BUDGET_EXCEEDED:gr?'Η εκτίμηση του επόμενου σταδίου υπερβαίνει τον προϋπολογισμό. Η εργασία αποθηκεύτηκε.':'The next stage estimate exceeds the budget. Your work is saved.',PROVIDER_LIMIT:gr?'Το API επέστρεψε όριο χρήσης ή διαθέσιμου υπολοίπου.':'The API reported a usage or balance limit.',WORK_BUSY:gr?'Η εργασία εκτελείται ήδη. Ανανέωσε το ιστορικό σε λίγο.':'This work is already running. Refresh history shortly.',INVALID_PRESENTATION:gr?'Έλεγξε τα πεδία: έως 5 hashtags χωρίς κενά, έγκυροι HTTPS σύνδεσμοι και πλήρη στοιχεία για επιβεβαιωμένη εικόνα.':'Check the fields: up to five hashtags without spaces, valid HTTPS URLs and complete details for a confirmed image.',STALE_PRESENTATION:gr?'Η παρουσίαση έχει νεότερη αποθήκευση. Άνοιξε ξανά την εργασία από το ιστορικό.':'A newer presentation was saved. Reopen this work from history.',INTERRUPTED_COST_UNKNOWN:gr?'Η εργασία διακόπηκε και η χρέωση δεν επιβεβαιώθηκε. Διατηρήθηκε η εκτίμηση κόστους.':'The work was interrupted and billing is unconfirmed. Its cost allowance was retained.'};
-  async function call(path,payload) {
+  async function call(path,payload,signal=control.current?.signal) {
     const jwt=await access.current.token();
-    const response=await fetch(api+path,{method:payload===undefined?'GET':'POST',credentials:'omit',headers:{Authorization:'Bearer '+jwt,Accept:'application/json',...(payload===undefined?{}:{'Content-Type':'application/json'})},body:payload===undefined?undefined:JSON.stringify(payload),signal:AbortSignal.any([control.current?.signal||new AbortController().signal,AbortSignal.timeout(125000)])});
+    const response=await fetch(api+path,{method:payload===undefined?'GET':'POST',credentials:'omit',headers:{Authorization:'Bearer '+jwt,Accept:'application/json',...(payload===undefined?{}:{'Content-Type':'application/json'})},body:payload===undefined?undefined:JSON.stringify(payload),signal:AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(125000)])});
     const data=await response.json();if(!response.ok){if(response.status===401)await access.current.onUnauthorized();const failure=new Error(data.error||'SERVICE_UNAVAILABLE');if(response.status===409&&data.error==='WORKER_COOLDOWN_REQUIRED')failure.admission=data;throw failure;}return data;
   }
   function accept(w,loadSettings=false){if(!mounted.current)return;setWork(w);setVersion(-1);if(loadSettings){setModel(w.model);setBudget(String(w.budget));setAuto(w.auto_repairs);}}
   async function refreshHistory(){const h=await call('/work');if(mounted.current)setHistory(h.work);}
   async function action(fn){if(inFlight.current)return;inFlight.current=true;control.current=new AbortController();stop.current=false;setBusy(true);setError('');try{await fn();}catch(e){if(mounted.current)setError(errors[e.message]||e.message);}finally{try{await refreshHistory();}catch{}inFlight.current=false;if(mounted.current)setBusy(false);}}
   useEffect(()=>{mounted.current=true;action(async()=>{const s=await call('/status');if(mounted.current)setStatus(s);});return()=>{mounted.current=false;control.current?.abort();};},[]);
+  useEffect(()=>{
+    if(!topicWorkId||!topicProposals?.topics?.length)return;
+    const controller=new AbortController();
+    const receive=images=>{
+      if(!controller.signal.aborted)setTopicPreviews({topicWorkId,topicProposals,images});
+    };
+    call('/work/'+encodeURIComponent(topicWorkId)+'/topic-images',undefined,controller.signal)
+      .then(data=>receive(data.images||[])).catch(()=>receive([]));
+    return ()=>controller.abort();
+  },[topicWorkId,topicProposals]);
   async function run(w){let next=w;while(!stop.current&&!['done','selection','paused','error'].includes(next.state.stage)){const admitted=await callAdmittedStep({call,work:next,stopped:()=>stop.current||!mounted.current,wait:ms=>new Promise((resolve,reject)=>{const timer=setTimeout(done,ms),signal=control.current.signal;function done(){signal.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal.removeEventListener('abort',cancel);reject(new Error('ABORTED'));}if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});}),onWait:seconds=>{if(mounted.current)setCooldown(seconds);}});if(!admitted)break;next=admitted;accept(next);if(next.active_seq!==null)break;}if(next.state.error)setError(errors[next.state.error]||next.state.error);}
   async function create(kind,selected){await action(async()=>{const w=await call('/work',{kind,topic,direction,language,format,model,budget:Number(budget),auto_repairs:auto,...selected});accept(w);await run(w);});}
   async function open(id){await action(async()=>accept(await call('/work/'+id),true));}
@@ -130,7 +200,13 @@ export default function NyraLab({lang,token,onUnauthorized}) {
       {drafts.length>0&&<label>{gr?'Έκδοση άρθρου':'Article version'}<select value={version} onChange={e=>setVersion(Number(e.target.value))}><option value={-1}>{gr?'Τελευταία':'Latest'}</option>{drafts.map((d,i)=><option key={d.run.id} value={i}>{i+1}. {d.article.title} · {d.run.model}</option>)}</select></label>}
     </div>}
     {work?.state.proposal_diagnostics&&<details><summary>{gr?'Διάγνωση αποτελέσματος':'Result diagnostics'}</summary><ul>{work.state.proposal_diagnostics.issues.map((v,i)=><li key={i}>{v.field} · {v.code}</li>)}</ul></details>}
-    {work?.state.proposals&&<TopicProposalResults proposals={work.state.proposals} gr={gr} busy={busy} onSelect={i=>create('article',{selected_from:work.id,selected_index:i})}/>}
+    {topicProposals&&<TopicProposalResults key={work?.id} proposals={topicProposals} gr={gr} busy={busy}
+      images={topicPreviews?.topicWorkId===topicWorkId&&topicPreviews?.topicProposals===topicProposals?topicPreviews.images:topicWorkId?null:[]}
+      onImageLookup={topicWorkId?async (topicIndex,file)=>{
+        const query=new URLSearchParams({topic:String(topicIndex),file});
+        return (await call('/work/'+encodeURIComponent(topicWorkId)+'/topic-images?'+query)).image;
+      }:undefined}
+      onSelect={i=>create('article',{selected_from:work.id,selected_index:i})}/>}
     {!current&&<div className="ops-panel"><h3>{gr?'Παρουσίαση άρθρου και κοινοποίηση':'Article presentation and sharing'}</h3><p>{gr?'Σε κάθε προσχέδιο θα εμφανίζονται επεξεργάσιμα πεδία για θεματικές ετικέτες, 3–5 hashtags, τίτλο και κείμενο κοινοποίησης, περιγραφή εικόνας και στοιχεία χρήσης. Η συμπλήρωση και αποθήκευσή τους δεν καλεί το API.':'Each draft will have editable topic labels, 3–5 hashtags, sharing title and text, an image brief and image attribution. Editing and saving these fields does not call the API.'}</p><p>{(status?.hashtag_labels?.[language]||[]).join(' · ')}</p></div>}
     {current && <article className="ops-panel nyra-article">
       <p className="ops-eyebrow">{gr ? 'ΠΡΟΣΧΕΔΙΟ / ΧΡΕΙΑΖΕΤΑΙ ΣΥΝΤΑΚΤΙΚΟ ΕΛΕΓΧΟ' : 'DRAFT / EDITORIAL REVIEW REQUIRED'}</p>

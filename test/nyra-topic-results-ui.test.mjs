@@ -104,6 +104,37 @@ test('opening a failed saved work shows no topic-selection phase and performs GE
  });
 });
 
+test('saved topic cards load private thumbnails through GET without selecting or starting an article',async()=>{
+ const saved={...proposals(2,'complete',{topic_index:0,reason:'Supported editorial judgment'}),discovery_policy:'nyra-discovery-0.2'};
+ const work={id:'synthetic-work',title:'Saved editorial shortlist',kind:'topics',model:'gpt-6.1-sol',budget:3,spent:.181817,created_at:'2026-12-30T09:00:00Z',steps:[],state:{stage:'selection',proposals:saved,drafts:[]}};
+ const images=['Claude.png','Capitol.jpg'].map(file=>({src:'https://upload.wikimedia.org/wikipedia/commons/'+file,source_url:'https://commons.wikimedia.org/wiki/File:'+file,alt:file}));
+ const requests=[];
+ await mounted(async({render,dom})=>{
+  await render({lang:'en',token:async()=>'synthetic-token',onUnauthorized:()=>{}},Lab);
+  const history=[...document.querySelectorAll('button')].find(button=>button.textContent===work.title);
+  assert(history);
+  await act(async()=>history.click());
+  const cards=[...document.querySelectorAll('.nyra-topic-grid article')];
+  assert.deepEqual(cards.map(card=>card.querySelector('img')?.src),images.map(image=>image.src));
+  assert(cards.every(card=>card.querySelectorAll('img').length===1));
+  assert(cards.every(card=>card.querySelector('img').getAttribute('referrerpolicy')==='no-referrer'));
+  assert.deepEqual(cards.map(card=>card.querySelector('figure a')?.href),images.map(image=>image.source_url));
+  assert.equal(requests.filter(request=>request.url.endsWith('/topic-images')).length,1);
+  assert(requests.every(request=>request.method==='GET'));
+  await act(async()=>cards[0].querySelector('img').dispatchEvent(new dom.window.Event('error')));
+  assert(cards[0].textContent.includes('No suitable image was found.'));
+  assert(cards[1].querySelector('img'));
+ },async(url,init)=>{
+  requests.push({url,method:init.method});
+  assert.equal(init.method,'GET');
+  if(url.endsWith('/status'))return Response.json({});
+  if(url.endsWith('/work'))return Response.json({work:[work]});
+  if(url.endsWith('/work/'+work.id))return Response.json(work);
+  if(url.endsWith('/work/'+work.id+'/topic-images'))return Response.json({images});
+  throw Error('UNEXPECTED_NETWORK_TARGET');
+ });
+});
+
 for(const gr of [true,false]){
  test(`new editorial policy accepts one, two or three complete topics without suggesting a missing quota (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
   const selected=[];
