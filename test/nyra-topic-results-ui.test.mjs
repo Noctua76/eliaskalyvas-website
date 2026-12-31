@@ -9,9 +9,27 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
 import {readerProposals,readerTopics} from './fixtures/nyra-reader-preview.mjs';
+import {boundCase,sourceFor,parkingBorrowed,parkingMixedSource,openedTraining,generalClaimCases} from './fixtures/nyra-claim-cases.mjs';
 import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySources,eligibilityData} from './fixtures/nyra-eligibility-cases.mjs';
 import {assessProposals} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 const require=createRequire(import.meta.url);
+test('claim-specific binding excludes audited cases under every saved-policy tag, with no recommendation/action or network request',async()=>mounted(async({render})=>{
+ for(const [bad,sources]of [[parkingBorrowed,[parkingMixedSource]],[openedTraining,[sourceFor(conditionalImpact)]]])for(const policy of [undefined,'nyra-discovery-0.2','nyra-discovery-0.3']){
+  const good=generalClaimCases[0],d={...eligibilityData([bad,good],0),status:'complete',discovery_policy:policy,sources:[...sources,sourceFor(good)]},before=JSON.stringify(d),selected=[];
+  await render({proposals:d,gr:true,busy:false,onSelect:i=>selected.push(i),images:[]});
+  const cards=[...document.querySelectorAll('.nyra-topic-grid>article')];assert.equal(cards.length,1);assert.equal(cards[0].querySelector('h3').textContent,good.title);assert(!document.body.textContent.includes('Συντακτική πρόταση:'));assert.deepEqual(selected,[]);assert.equal(JSON.stringify(d),before);
+  await render({proposals:{...d,topics:[bad]},gr:true,busy:false,onSelect:()=>assert.fail('Must not start writing'),images:[]});
+  assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);assert(document.querySelector('.nyra-topic-excluded').textContent.includes(bad.title));
+ }
+}));
+test('valid claims across sectors and current/scheduled/conditional timing remain selectable before writing',async()=>mounted(async({render})=>{
+ for(const t of generalClaimCases){await render({proposals:{...eligibilityData([t]),status:'complete',discovery_policy:'nyra-discovery-0.3',sources:[sourceFor(t)]},gr:true,busy:false,onSelect:()=>assert.fail('No writing'),images:[]});assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,1);assert(document.body.textContent.includes('Συντακτική πρόταση:'));}
+}));
+test('wrong audience/time or a future claim asserted current is excluded by the UI beyond the audited examples',async()=>mounted(async({render})=>{
+ for(const base of generalClaimCases)for(const mutate of [t=>t.reader_claim.audience='everyone',t=>t.reader_claim.when='an unsupported time',t=>t.title='Different unrelated measure is available now']){
+  const t=structuredClone(base);mutate(t);await render({proposals:{...eligibilityData([t]),status:'complete',sources:[sourceFor(base)]},gr:false,busy:false,onSelect:()=>assert.fail('No writing'),images:[]});assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);assert(!document.body.textContent.includes('Editorial recommendation:'));
+ }
+}));
 for(const bad of [meeting,falseAvailability])for(const gr of [true,false]){
  test(`audited ineligible ${bad.event_key} is neither selectable nor recommended (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
   const selected=[],raw={...eligibilityData([bad,directImpact],0),status:'complete',discovery_policy:'nyra-discovery-0.3',sources:eligibilitySources};
@@ -42,8 +60,9 @@ before(async()=>{
  await writeFile(file,result.outputFiles[0].text);const module=await import(pathToFileURL(file));Results=module.TopicProposalResults;Lab=module.default;
 });
 after(async()=>{await rm(dir,{recursive:true,force:true});});
-const topic=i=>({title:'Synthetic topic '+i,sector:'work',event_date:'2026-12-29',publication_date:'2026-12-29',discovery_window:'7_days',what_happened:'Event '+i,reader_importance:'Reader relevance',why_now:'Current decision',central_question:'Question',provisional_thesis:'Thesis',original_angle:'Angle',counterargument:'Counterview',format:'signal',source_urls:['https://source.example/'+i]});
-const proposals=(count,status,recommendation=null)=>({status,topics:Array.from({length:count},(_,i)=>topic(i)),recommendation,rejected:[],created_at:'2026-12-29T12:00:00Z'});
+const topic=i=>boundCase({subject:'Synthetic topic '+i,id:'synthetic-ui-'+i});
+const proposals=(count,status,recommendation=null)=>{const topics=Array.from({length:count},(_,i)=>topic(i));return {status,topics,sources:topics.map(sourceFor),recommendation,rejected:[],created_at:'2026-12-29T12:00:00Z'};};
+
 async function mounted(run,fetcher=async()=>{throw new Error('UNEXPECTED_NETWORK_CALL');}){
  const dom=new JSDOM('<div id="root"></div>',{url:'https://unit.invalid'}),old={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,IS_REACT_ACT_ENVIRONMENT:globalThis.IS_REACT_ACT_ENVIRONMENT};let root;
  try{
@@ -76,14 +95,14 @@ for(const gr of [true,false]){
   await act(async()=>cards[1].querySelector('button').click());assert.deepEqual(selected,[1]);
  }));
  test(`legacy records disclose missing opening without generating or rewriting them (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
-  const d=proposals(1,'partial'),before=JSON.stringify(d);await render({proposals:d,gr,busy:false,onSelect:()=>{},images:[]});
+  const d=proposals(1,'partial');delete d.topics[0].reader_claim;delete d.topics[0].proposed_opening;const before=JSON.stringify(d);await render({proposals:d,gr,busy:false,onSelect:()=>{},images:[]});
   assert(document.body.textContent.includes(gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα':'No proposed opening was saved'));
-  assert.equal(JSON.stringify(d),before);assert.equal(document.querySelectorAll('.nyra-topic-preview').length,1);
+  assert.equal(JSON.stringify(d),before);assert.equal(document.querySelectorAll('.nyra-topic-preview').length,0);assert(document.querySelector('.nyra-topic-excluded'));assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);
  }));
 }
 test('a conditional impact is displayed with its prerequisite before selection, without HTML execution',async()=>mounted(async({render})=>{
  const d={...structuredClone(readerProposals),topics:[structuredClone(readerTopics[2])],recommendation:null,status:'partial'};
- d.topics[0].proposed_opening='<img src=x onerror=alert(1)> A synthetic opening';
+ d.topics[0].proposed_opening='<img src=x onerror=alert(1)> '+d.topics[0].proposed_opening;
  await render({proposals:d,gr:false,busy:false,onSelect:()=>{},images:[]});
  assert(document.querySelector('[data-preview-field=reader-impact]').textContent.includes(d.topics[0].impact_condition));
  assert(document.body.textContent.includes('Future / conditional impact'));assert.equal(document.querySelectorAll('img').length,0);

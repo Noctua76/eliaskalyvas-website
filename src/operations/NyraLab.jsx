@@ -61,7 +61,7 @@ function TopicImagePreview({ image, gr, onLookup }) {
 
 export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageLookup}) {
   const storedTopics=Array.isArray(proposals.topics)?proposals.topics:[];
-  const readerGuard=proposals.discovery_policy==='nyra-discovery-0.3';
+  const readerGuard=true;
   const retained=storedTopics.map((topic,index)=>({topic,index})).filter(({topic})=>!readerGuard||readerSelectable(topic,proposals.sources));
   const topics=retained.map(v=>v.topic);
   const r=proposals.recommendation;
@@ -100,7 +100,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
           <summary>{gr?'Προεπισκόπηση θέματος':'Topic preview'}</summary>
           <section data-preview-field="reader-impact">
             <h4>{gr?'Τι σημαίνει για τον αναγνώστη':'What it means for the reader'}</h4>
-            {t.impact_status&&<p className="nyra-meta">{t.impact_status==='current'?(gr?'Τρέχουσα επίδραση':'Current impact'):t.impact_status==='conditional'?(gr?'Μελλοντική επίδραση / υπό προϋποθέσεις':'Future / conditional impact'):(gr?'Υπό παρακολούθηση':'Under monitoring')}</p>}
+            {t.impact_status&&<p className="nyra-meta">{t.impact_status==='current'?(gr?'Τρέχουσα επίδραση':'Current impact'):t.impact_status==='scheduled'?(gr?'Προγραμματισμένη μελλοντική επίδραση':'Scheduled future impact'):t.impact_status==='conditional'?(gr?'Μελλοντική επίδραση / υπό προϋποθέσεις':'Future / conditional impact'):(gr?'Υπό παρακολούθηση':'Under monitoring')}</p>}
             <p>{t.reader_importance||(gr?'Δεν έχει αποθηκευτεί πρακτικός αντίκτυπος για αυτή την πρόταση.':'No reader impact was saved for this proposal.')}</p>
           </section>
           <section data-preview-field="opening">
@@ -132,6 +132,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
         </details>
       </article>;
     })}</div>}
+    {topics.length<storedTopics.length&&<details className="nyra-topic-excluded"><summary>{gr?'Μη επιλέξιμες αποθηκευμένες προτάσεις':'Ineligible saved proposals'}</summary><p>{gr?'Το ιστορικό παραμένει ανέπαφο. Δεν γίνεται αυτόματη παραγωγή τεκμηρίωσης ή χρεώσιμη επανάληψη.':'History is unchanged. No automatic evidence generation or paid retry is performed.'}</p><ul>{storedTopics.map((t,i)=>!retained.some(v=>v.index===i)&&<li key={i}><strong>{t.title}</strong>{!t.proposed_opening&&<p>{gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα.':'No proposed opening was saved.'}</p>}</li>)}</ul></details>}
     {proposals.rejected?.length>0&&<details><summary>{gr?'Προτάσεις που απορρίφθηκαν':'Rejected candidates'}</summary><ul>{proposals.rejected.map(r=><li key={r.input_index}>{r.title||`${gr?'Πρόταση':'Candidate'} ${r.input_index+1}`} · {r.reason}{r.issues?.length>0&&<ul>{r.issues.map((v,i)=><li key={i}>{v.field} · {v.code}</li>)}</ul>}</li>)}</ul></details>}
     {state==='partial'&&<p>{gr?'Μπορείς να επιλέξεις ένα από τα διατηρημένα θέματα.':'You may select a retained candidate.'}</p>}
     {state!=='complete'&&<p>{gr?'Δεν γίνεται αυτόματη χρεώσιμη επανάληψη. Νέα αναζήτηση απαιτεί χωριστή έγκριση χρεώσιμης ανάθεσης.':'No automatic paid retry is performed. A new search requires separate approval of a paid assignment.'}</p>}
@@ -213,7 +214,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
       <label>{gr?'Εισαγωγή παλαιών προσχεδίων (JSON)':'Import earlier drafts (JSON)'}<input type="file" accept="application/json,.json" disabled={busy} onChange={importHistory} /></label>
       <ul>{history.map(h=><li key={h.id}><button disabled={busy} onClick={()=>open(h.id)}>{h.title}</button> · {new Date(h.created_at).toLocaleString(gr?'el-GR':'en-GB')} · {names[h.model]} · {usd(h.spent)}</li>)}</ul>
     </div>
-    {work&&<div className="ops-panel"><h3>{work.title}</h3><p role="status">{work.kind==='topics'&&work.state.stage==='selection'&&!(work.state.proposals?.topics||[]).length?(work.state.proposals?.status==='empty'?(gr?'Δεν βρέθηκαν κατάλληλα θέματα':'No suitable topics found'):(gr?'Καμία έγκυρη πρόταση':'No valid proposals')):phaseNames[work.state.stage]} · {names[work.model]} · {gr?'Υπολογισμένο / δεσμευμένο':'Accounted / reserved'} {usd(work.spent)} / {usd(work.budget)}</p>
+    {work&&<div className="ops-panel"><h3>{work.title}</h3><p role="status">{work.kind==='topics'&&work.state.stage==='selection'&&!(work.state.proposals?.topics||[]).some(t=>readerSelectable(t,work.state.proposals.sources))?(work.state.proposals?.status==='empty'?(gr?'Δεν βρέθηκαν κατάλληλα θέματα':'No suitable topics found'):(gr?'Καμία έγκυρη πρόταση':'No valid proposals')):phaseNames[work.state.stage]} · {names[work.model]} · {gr?'Υπολογισμένο / δεσμευμένο':'Accounted / reserved'} {usd(work.spent)} / {usd(work.budget)}</p>
       <p>{gr?'Εκτίμηση επόμενου σταδίου: ':'Next stage estimate: '}{usd(work.next_estimate)}</p>
       {work.state.imported&&<p>{gr?'Εισαγόμενο ιστορικό. Τα παλιά ποσά και οι αξιολογήσεις δεν πιστοποιούνται από τη νέα καταγραφή. Για νέα επεξεργασία ξεκίνησε ανάθεση με το ίδιο θέμα.':'Imported history. Earlier charges and reviews are not verified by the new ledger. Start a new assignment with the same topic to continue.'}</p>}
       <div className="nyra-actions"><button disabled={busy} onClick={()=>saveSettings(false)}>{gr?'Εφαρμογή μοντέλου και προϋπολογισμού σε αυτή την εργασία':'Apply model and budget to this work'}</button>

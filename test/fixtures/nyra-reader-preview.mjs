@@ -3,7 +3,7 @@
 import {judged,supportedSources} from '../proposal-fixture.mjs';
 const base={event_date:'2026-12-29',publication_date:'2026-12-29',discovery_window:'7_days',format:'signal',central_question:'Τι αλλάζει πρακτικά για τον αναγνώστη;',provisional_thesis:'Η σημασία μιας εξέλιξης κρίνεται από τις συνέπειές της για τον άνθρωπο.',original_angle:'Από την ανακοίνωση στην καθημερινή εμπειρία.',counterargument:'Χρειάζεται προσοχή στους περιορισμούς και στις εξαιρέσεις.'};
 export const readerTopics=[
- judged({...base,sector:'ai',event_key:'synthetic-claude-device-check',
+ judged({...base,reader_claim:null,sector:'ai',event_key:'synthetic-claude-device-check',
   title:'Τι μπορεί να μάθει μια εφαρμογή AI για τον υπολογιστή σου; Η περίπτωση του Claude',
   reader_importance:'Αν χρησιμοποιείς εφαρμογές AI στον υπολογιστή σου, η δοκιμή του Claude Desktop δείχνει ποια στοιχεία συσκευής μπορεί να συλλέξει μια εφαρμογή σε έναν έλεγχο για απάτη.',
   proposed_opening:'Αν μια εφαρμογή ελέγχει τη συσκευή σου για να αποτρέψει απάτες, πώς μαθαίνεις ποια στοιχεία συλλέγει;',
@@ -12,7 +12,7 @@ export const readerTopics=[
   who_affected:'Χρήστες εφαρμογών AI σε προσωπικό υπολογιστή.',why_significant:'Η πρόσβαση σε στοιχεία συσκευής αφορά την ιδιωτικότητα του χρήστη.',
   headline_rationale:'Ξεκινά από μια κατανοητή απορία του χρήστη, με συγκεκριμένο παράδειγμα.',
   source_urls:['https://example.invalid/fixtures/claude-device-check']}),
- judged({...base,sector:'society',event_key:'synthetic-bus-ticket-reduction',
+ judged({...base,reader_claim:null,sector:'society',event_key:'synthetic-bus-ticket-reduction',
   title:'Φθηνότερο εισιτήριο λεωφορείου: ποιοι πληρώνουν λιγότερα από σήμερα;',
   reader_importance:'Οι δικαιούχοι της νέας μειωμένης τιμής πληρώνουν από σήμερα λιγότερα για την καθημερινή τους μετακίνηση με το λεωφορείο.',
   proposed_opening:'Πόσο αλλάζει το μηνιαίο κόστος μετακίνησης όταν μειώνεται το εισιτήριο; Το πρώτο που χρειάζεται να δεις είναι αν δικαιούσαι τη νέα τιμή.',
@@ -21,7 +21,7 @@ export const readerTopics=[
   who_affected:'Επιβάτες που ανήκουν στην κατηγορία δικαιούχων.',why_significant:'Επηρεάζει ένα επαναλαμβανόμενο έξοδο του νοικοκυριού.',
   headline_rationale:'Δηλώνει τη συγκεκριμένη αλλαγή, τον χρόνο ισχύος και το ερώτημα επιλεξιμότητας.',
   source_urls:['https://example.invalid/fixtures/reduced-bus-fare']}),
- judged({...base,sector:'education',event_key:'synthetic-training-programme',impact_status:'conditional',
+ judged({...base,reader_claim:null,sector:'education',event_key:'synthetic-training-programme',impact_status:'conditional',
   impact_condition:'Αν εγκριθεί το πρόγραμμα και ανοίξουν οι αιτήσεις',
   title:'Δωρεάν επανακατάρτιση: τι πρέπει να συμβεί πριν μπορέσεις να κάνεις αίτηση;',
   reader_importance:'Αν εγκριθεί το πρόγραμμα και ανοίξουν οι αιτήσεις, οι επιλέξιμοι άνεργοι θα μπορούν τότε να διεκδικήσουν δωρεάν επανακατάρτιση.',
@@ -31,6 +31,16 @@ export const readerTopics=[
   who_affected:'Επιλέξιμοι άνεργοι, εφόσον εγκριθεί και ανοίξει το πρόγραμμα.',why_significant:'Θα μπορούσε να μειώσει το κόστος πρόσβασης σε νέες δεξιότητες.',
   source_urls:['https://example.invalid/fixtures/proposed-training-programme']}),
 ];
-export const readerSources=supportedSources(readerTopics.map(t=>({url:t.source_urls[0],title:'Synthetic source'})));
-readerSources[2].reader_evidence=[{call_id:'synthetic-search',text:'The programme requires approval and applications are not yet open. If approved, eligible people will be able to apply.'}];
+// The four facets and the complete atomic witness are independently supplied
+// source fixtures, not a generic status copied from an unrelated measure.
+const claimData=[
+ {subject:'Claude',change:'στοιχεία συσκευής',audience:'χρήστες',when:'κατά τον έλεγχο',quote:'Το Claude συλλέγει στοιχεία συσκευής από χρήστες κατά τον έλεγχο για απάτη'},
+ {subject:'εισιτήριο λεωφορείου',change:'πληρώνουν λιγότερα',audience:'δικαιούχοι επιβάτες',when:'από σήμερα',quote:'Στο εισιτήριο λεωφορείου οι δικαιούχοι επιβάτες πληρώνουν λιγότερα από σήμερα καθώς τέθηκε σε ισχύ η μειωμένη τιμή'},
+ {subject:'αιτήσεις κατάρτισης',change:'δωρεάν επανακατάρτιση',audience:'επιλέξιμοι άνεργοι',when:'Αν εγκριθεί το πρόγραμμα και ανοίξουν οι αιτήσεις',quote:'Αν εγκριθεί το πρόγραμμα και ανοίξουν οι αιτήσεις, οι επιλέξιμοι άνεργοι θα μπορούν τότε να υποβάλουν αιτήσεις κατάρτισης για δωρεάν επανακατάρτιση'},
+];
+Object.assign(readerTopics[0],{reader_importance:'Οι χρήστες του Claude χρειάζεται να γνωρίζουν ποια στοιχεία συσκευής συλλέγονται κατά τον έλεγχο.',proposed_opening:'Τι γνωρίζει το Claude για τη συσκευή σου; Ποια στοιχεία συσκευής χρειάζεται ένας έλεγχος για απάτη;',what_happened:'Συνθετικό παράδειγμα: το Claude συλλέγει στοιχεία συσκευής κατά τον έλεγχο για απάτη.'});
+Object.assign(readerTopics[1],{reader_importance:'Οι δικαιούχοι επιβάτες στο εισιτήριο λεωφορείου πληρώνουν λιγότερα από σήμερα.',proposed_opening:'Πόσο αλλάζει το μηνιαίο κόστος όταν το εισιτήριο λεωφορείου μειώνεται;',what_happened:'Συνθετικό παράδειγμα: το εισιτήριο λεωφορείου τέθηκε σε ισχύ για τους δικαιούχους.'});
+Object.assign(readerTopics[2],{title:'Αιτήσεις κατάρτισης: τι θα χρειαστεί πριν μπορέσεις να συμμετάσχεις;',reader_importance:'Αν εγκριθεί το πρόγραμμα και ανοίξουν οι αιτήσεις, οι επιλέξιμοι άνεργοι θα μπορούν τότε να υποβάλουν αιτήσεις κατάρτισης για δωρεάν επανακατάρτιση.',proposed_opening:'Οι αιτήσεις κατάρτισης θα χρειαστούν πρώτα έγκριση του προγράμματος. Δεν μπορείς ήδη να κάνεις αίτηση.',what_happened:'Οι αιτήσεις κατάρτισης θα ανοίξουν μόνο μετά την έγκριση του προγράμματος.'});
+for(const [i,t]of readerTopics.entries())t.reader_claim={...claimData[i],source_url:t.source_urls[0]};
+export const readerSources=readerTopics.map(t=>({url:t.source_urls[0],title:'Synthetic source',reader_evidence:[{call_id:'synthetic-search',text:t.reader_claim.quote+'.'}]}));
 export const readerProposals={discovery_policy:'nyra-discovery-0.3',status:'complete',sources:readerSources,topics:readerTopics.slice(0,2),recommendation:{topic_index:1,reason:'Το εισιτήριο αξίζει πρώτο την προσοχή επειδή επηρεάζει ήδη ένα καθημερινό έξοδο του αναγνώστη.'},rejected:[],no_topics_reason:null,created_at:'2026-12-30T12:00:00Z'};

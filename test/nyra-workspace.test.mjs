@@ -9,6 +9,7 @@ import { seal, unseal } from '../supabase/functions/nyra-api/lib/api.mjs';
 import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
 import {judged,shortlist,searchResults} from './proposal-fixture.mjs';
 import {meeting,falseAvailability,directImpact,eligibilitySources,eligibilityData,searchResponse} from './fixtures/nyra-eligibility-cases.mjs';
+import {parkingBorrowed,parkingMixedSource,openedTraining,generalClaimCases,sourceFor} from './fixtures/nyra-claim-cases.mjs';
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';
@@ -17,6 +18,24 @@ const env={NYRA_ENABLED:'true',OPENAI_API_KEY:'not-real',NYRA_MODEL:'gpt-6-astra
 const report={id:'research',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:[{url:source}]}},{type:'message',content:[{type:'output_text',text:'Source findings',annotations:[{type:'url_citation',url:source}]}]}]};
 const article={title:'An article',summary:'Summary',thesis:'Thesis',original_contribution:'Contribution',counterargument:'Counterargument',paragraphs:[{text:'word '.repeat(600).trim(),source_urls:[source],evidence_ids:[]}],uncertainties:[],editor_note:'Note'};
 const output=(value,id='output')=>({id,status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
+test('server applies the same claim binding to every policy, sector and timing before article insertion; no provider step runs',async()=>{
+ const s=await setup([],{now:()=>Date.parse('2026-12-30T12:00:00Z')});try{
+  const w=await s.create({kind:'topics'}),baseState=w.state;
+  const badCases=[[parkingBorrowed,[parkingMixedSource]],[openedTraining,[sourceFor(conditionalImpactForTest())]]];
+  function conditionalImpactForTest(){return {...openedTraining,title:'Αιτήσεις κατάρτισης: τι θα χρειαστεί πριν από την έγκριση;'};}
+  for(const base of generalClaimCases){const wrong=structuredClone(base);wrong.reader_claim.audience='everyone';badCases.push([wrong,[sourceFor(base)]]);}
+  for(const [bad,sources]of badCases)for(const policy of ['nyra-discovery-0.2','nyra-discovery-0.3',undefined]){
+   await s.pg.query('update nyra_work set state=$1 where id=$2',[{...baseState,stage:'selection',proposals:{...eligibilityData([bad]),status:'complete',discovery_policy:policy,sources}},w.id]);
+   assert.equal((await s.create({selected_from:w.id,selected_index:0})).error,'INVALID_SELECTION');assert.equal(s.requests.length,0);
+  }
+  assert.equal((await s.pg.query("select count(*)::int as n from nyra_work where kind='article'")).rows[0].n,0);
+  for(const t of generalClaimCases){
+   await s.pg.query('update nyra_work set state=$1 where id=$2',[{...baseState,stage:'selection',proposals:{...eligibilityData([t]),status:'complete',sources:[sourceFor(t)]}},w.id]);
+   const chosen=await s.create({selected_from:w.id,selected_index:0});assert.equal(chosen.state.stage,'research');assert.equal(chosen.state.drafts.length,0);assert.equal(s.requests.length,0);
+  }
+  const after=(await s.call('/work/'+w.id)).data;assert.equal(Number(after.spent),0);assert.equal(after.steps.length,0);
+ }finally{await s.pg.close();}
+});
 test('audited eligibility failures persist no selected article and cannot bypass the UI through a direct request',async()=>{
  const result=searchResponse(eligibilityData([meeting,falseAvailability,directImpact],0));
  const s=await setup([result],{now:()=>Date.parse('2026-12-30T12:00:00Z')});try{
@@ -215,7 +234,7 @@ test('three current proposals require explicit owner selection before any articl
  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:true,resume:true})).data.error,'WORK_PAUSED_OR_DONE');
  assert.equal(w.state.stage,'selection');assert.equal(w.state.drafts.length,0);assert.equal(s.requests.length,1);
  assert.equal((await s.call('/work/'+w.id+'/step',{seq:1})).data.error,'WORK_PAUSED_OR_DONE');
- const chosen=await s.create({selected_from:w.id,selected_index:1});assert.equal(chosen.title,'Topic 1');assert.equal(chosen.state.approval.index,1);assert.equal(chosen.state.stage,'research');assert.equal(s.requests.length,1);
+ const chosen=await s.create({selected_from:w.id,selected_index:1});assert.equal(chosen.title,w.state.proposals.topics[1].title);assert.equal(chosen.state.approval.index,1);assert.equal(chosen.state.stage,'research');assert.equal(s.requests.length,1);
  assert.throws(()=>validateProposals({topics:topics.map(t=>({...t,source_urls:['https://invented.test']}))},[{url:source}]));
  }finally{await s.pg.close();}
 });

@@ -15,8 +15,10 @@ this change does not add a persisted watchlist or another research cycle.
 
 The existing single Responses call now supplies:
 
-- `impact_status`: `current`, `conditional`, or `monitor`.
-- `impact_condition`: a short prerequisite clause, null for current impact.
+- `impact_status`: `current`, `scheduled`, `conditional`, or `monitor`.
+- `impact_condition`: a short prerequisite clause, null for current or scheduled impact.
+- `reader_claim`: subject, specific change, affected audience, effective time,
+  linked source URL and one complete returned source assertion supporting all four.
 - `reader_importance`: one sentence identifying who, what changes and when,
   including the prerequisite in the same sentence for conditional impact.
 - `proposed_opening`: one or two source-grounded introductory sentences for the
@@ -48,12 +50,50 @@ the API. Reopening a saved shortlist uses the existing GET flow; images retain
 the existing read-only GET route. No additional generation or enrichment call
 was introduced.
 
-Historical `nyra-discovery-0.2` and older results are not revalidated, migrated or
-rewritten. Missing openings are explicitly disclosed; the UI never synthesizes
-them during preview. Existing 0.2 zero-to-three status semantics are preserved.
-Authentication, accounting, reservations, uncertain-cost handling and publication
-modules are unchanged. The selection route additionally rechecks reader eligibility
-for policy 0.3 before any article row can be created; it does not trust UI hiding.
+Historical results are never migrated or rewritten. All selectable proposals,
+including older policy versions, now pass the same shared source-binding guard.
+A legacy record without sufficient bindings remains visible as read-only history,
+without recommendation or selection. Missing openings are explicitly disclosed;
+the UI never synthesizes them. The server independently rechecks eligibility
+before any article row is created. Authentication, accounting, reservations,
+uncertain-cost handling and publication modules are unchanged.
+
+## General claim-binding correction — 31 December 2026
+
+The second audit findings were reproduced at `0936dd9f3a7b78f2d1f22dd78edc6d60b917dfa2`:
+a parking charge's operative status wrongly qualified a bus-fare discussion, and
+an already-open applications headline survived a future prerequisite. This
+successor replaces whole-snippet qualification with `nyra-reader-eligibility-0.2`.
+
+One complete source assertion from the existing returned search observations
+must bind subject, specific change, audience and effective time together. The
+quote must match a complete assertion, not a cherry-picked substring. Separate
+sentences and coordinated measures cannot pool their status. Unrelated measures
+neither qualify nor disqualify a claim. Conflicting linked evidence about the
+same subject/change vetoes it. Missing or incomplete binding fails closed.
+
+The four main card fields must identify the same subject. The reader sentence
+must carry the bound change, audience and time; future fields must retain future
+or conditional framing. Already-open, unconditional or contradictory promises,
+unsupported dates and broadened audiences are rejected. A conditional prerequisite
+must lead and govern the reader consequence. A separate `scheduled` status permits
+a documented future effective date without inventing an approval requirement.
+The same function runs in assessment, UI/recommendation and server selection for
+all stored policy versions; original indices, histories and charges are preserved.
+
+Tests cover both exact findings with the bad item recommended, UI and direct
+server exclusion, health/energy/work/education/privacy, varied wording, same-source
+and cross-source conflicts, positive current/scheduled/conditional controls,
+legacy proposals, and unchanged mock usage with one bounded provider request.
+No live provider request or real article work is performed by these tests.
+
+This is a deliberately conservative structural GR/EN evidence protocol, not a
+general semantic entailment engine. It relies on short source-matching phrases,
+limited inflection normalization and bounded status/contradiction checks. It may
+reject valid paraphrases, compound or multilingual evidence; snippets do not prove
+that omitted page text is consistent. It does not settle every possible natural
+language contradiction. Independent editorial review remains necessary; no claim
+of universal factual verification or live editorial acceptance is made.
 
 ## Independent-review correction — 31 December 2026
 
@@ -77,10 +117,10 @@ when approval/opening is required. The source observations, not the model's labe
 are also checked for a still-pending effect. Safe errors contain field/code only.
 
 The same eligibility function runs in assessment, UI display/recommendation and
-the policy-0.3 server selection boundary. UI filtering keeps original stored
+the server selection boundary. UI filtering keeps original stored
 indices, image bindings and recommendation mapping. Historical rows and charges
-are never rewritten. Older production policy-0.2 semantics are preserved; an
-unverified 0.3 saved shortlist is shown without selectable/recommended topics.
+are never rewritten. Unverified saved shortlists of any policy version are read-only and cannot be
+selected or recommended; historical data is not rewritten.
 The existing isolated Edge packaging list includes the new shared module; its
 raw and bundled dependency-closure tests pass without changing schema pins,
 runtime activation, credentials or any production infrastructure.
@@ -107,7 +147,7 @@ API schema references:
 Commands on the tested source tree:
 
 ```sh
-node --test test/nyra-reader-impact.test.mjs test/nyra-editorial-discovery.test.mjs test/nyra-proposals.test.mjs test/nyra-topic-results-ui.test.mjs test/nyra-workspace.test.mjs test/nyra-workflow.test.mjs test/nyra-image-search.test.mjs
+node --test test/nyra-claim-binding.test.mjs test/nyra-reader-eligibility.test.mjs test/nyra-reader-impact.test.mjs test/nyra-editorial-discovery.test.mjs test/nyra-proposals.test.mjs test/nyra-topic-results-ui.test.mjs test/nyra-workspace.test.mjs test/nyra-workflow.test.mjs test/nyra-image-search.test.mjs
 npm test
 npm run build
 ```

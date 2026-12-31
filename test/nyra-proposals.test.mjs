@@ -37,7 +37,7 @@ test('mixed response retains valid candidates and original recommendation mappin
  assert.equal(r.topics[0].input_index,1);assert.equal(d.topics.length,3);assert.throws(()=>validateProposals(d,sources,{now}),/UNVERIFIED_CITATION/);
 });
 test('duplicate titles and distinct titles for the same underlying event are rejected',()=>{
- for(const change of [d=>d.topics[1].title=' DIFFERENT topic 0! ',d=>d.topics[1].event_key=d.topics[0].event_key,d=>{d.topics[1].source_urls=d.topics[0].source_urls;}]){
+ for(const change of [d=>d.topics[1].title=' '+d.topics[0].title.toUpperCase()+'! ',d=>d.topics[1].event_key=d.topics[0].event_key,d=>{d.topics[1].source_urls=d.topics[0].source_urls;d.topics[1].reader_claim.source_url=d.topics[0].source_urls[0];}]){
   const d=data();change(d);const r=assess(d);assert.equal(r.status,'partial');assert.equal(r.rejected[0].reason,'DUPLICATE_TOPIC_OR_EVENT');
  }
 });

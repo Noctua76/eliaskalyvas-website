@@ -120,7 +120,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           const p=await getWork(b.selected_from,owner),index=b.selected_index;
           if(p.kind!=='topics'||!Number.isInteger(index)||!p.state.proposals?.topics[index])fail('INVALID_SELECTION');
           const t=p.state.proposals.topics[index];
-          if(p.state.proposals.discovery_policy==='nyra-discovery-0.3'&&!readerSelectable(t,p.state.proposals.sources))fail('INVALID_SELECTION');
+          if(!readerSelectable(t,p.state.proposals.sources,{now:now()}))fail('INVALID_SELECTION');
           assignment=assignmentPayload({topic:t.title,direction:[t.central_question,t.provisional_thesis,t.original_angle,t.counterargument,...t.source_urls].join('\n').slice(0,2000),language:p.state.assignment.language,format:t.format});
           approval={proposal_work_id:p.id,index,approved_at:new Date(now()).toISOString()};
         } else assignment=assignmentPayload(kind==='topics'?{topic:'Current topic proposals',direction:b.direction||'',language:b.language,format:'signal'}:b);

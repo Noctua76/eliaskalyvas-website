@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assessProposals,proposeTopics} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import {bindReaderEvidence,readerEligibilityIssues,readerSelectable} from '../supabase/functions/nyra-api/lib/reader-eligibility.mjs';
+import {boundCase,sourceFor} from './fixtures/nyra-claim-cases.mjs';
 import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySources,eligibilityData,searchResponse} from './fixtures/nyra-eligibility-cases.mjs';
 const now=Date.parse('2026-12-30T12:00:00Z');
 const assess=d=>assessProposals(d,eligibilitySources,{now});
@@ -28,8 +29,8 @@ test('a condition mentioned later or contradicted in title/opening/summary canno
  assert(readerEligibilityIssues(late,eligibilitySources).some(i=>i.code==='CONDITION_DOES_NOT_GOVERN_PROMISE'));
 });
 test('discussion without an operative outcome is excluded even without an explicit no-decision sentence',()=>{
- const sources=structuredClone(eligibilitySources);sources[0].reader_evidence[0].text='The council discussed bus fares and considered passenger concerns at its meeting.';
- assert(readerEligibilityIssues(meeting,sources).some(i=>i.code==='OPERATIVE_READER_EFFECT_NOT_ESTABLISHED'));
+ const sources=structuredClone(eligibilitySources),t=structuredClone(meeting);const quote='The council discussed bus fares for commuters today with possible cheaper travel';sources[0].reader_evidence[0].text=quote;t.reader_claim={subject:'bus fares',change:'cheaper travel',audience:'commuters',when:'today',source_url:t.source_urls[0],quote};
+ assert(readerEligibilityIssues(t,sources).some(i=>i.code==='OPERATIVE_READER_EFFECT_NOT_ESTABLISHED'));
 });
 test('URLs, titles, model JSON and failed/incomplete tool results cannot fabricate source evidence',()=>{
  const d=eligibilityData([directImpact]),response=searchResponse(d),plain=eligibilitySources.map(({url,title})=>({url,title}));
@@ -44,9 +45,9 @@ test('URLs, titles, model JSON and failed/incomplete tool results cannot fabrica
  assert.equal(readerSelectable(directImpact,bindReaderEvidence(long,plain)),false);
 });
 test('English conditional phrasing is checked as a governed consequence, including safe negative explanations',()=>{
- const t=structuredClone(conditionalImpact);t.impact_condition='If approval is granted and applications open';t.reader_importance=t.impact_condition+', eligible people will be able to apply.';t.proposed_opening='This does not mean you can already apply. Approval must come first.';
- assert.equal(readerSelectable(t,eligibilitySources),true);
- t.reader_importance=t.impact_condition+', people can already apply regardless of approval.';assert.equal(readerSelectable(t,eligibilitySources),false);
+ const t=boundCase({subject:'training applications',change:'free training',audience:'eligible people',status:'conditional',condition:'If approval is granted and applications open',id:'english-training'});t.proposed_opening='When will training applications open? This does not mean you can already apply.';
+ const sources=[sourceFor(t)];assert.equal(readerSelectable(t,sources),true);
+ t.reader_importance=t.impact_condition+', people can already apply regardless of approval.';assert.equal(readerSelectable(t,sources),false);
 });
 test('actual text_result snippets are reused in one mocked Responses call with unchanged metering and no retry/drafting',async()=>{
  const d=eligibilityData([meeting,falseAvailability,directImpact],0);let calls=0;
