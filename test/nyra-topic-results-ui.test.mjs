@@ -9,7 +9,32 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
 import {readerProposals,readerTopics} from './fixtures/nyra-reader-preview.mjs';
+import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySources,eligibilityData} from './fixtures/nyra-eligibility-cases.mjs';
+import {assessProposals} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 const require=createRequire(import.meta.url);
+for(const bad of [meeting,falseAvailability])for(const gr of [true,false]){
+ test(`audited ineligible ${bad.event_key} is neither selectable nor recommended (${gr?'GR':'EN'})`,async()=>mounted(async({render})=>{
+  const selected=[],raw={...eligibilityData([bad,directImpact],0),status:'complete',discovery_policy:'nyra-discovery-0.3',sources:eligibilitySources};
+  for(const d of [raw,{...assessProposals(eligibilityData([bad,directImpact],0),eligibilitySources,{now:Date.parse('2026-12-30T12:00:00Z')}),sources:eligibilitySources}]){
+   await render({proposals:d,gr,busy:false,onSelect:i=>selected.push(i),images:[]});
+   const cards=[...document.querySelectorAll('.nyra-topic-grid>article')];assert.equal(cards.length,1);assert.equal(cards[0].querySelector('h3').textContent,directImpact.title);
+   assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,1);assert(!document.body.textContent.includes(gr?'Συντακτική πρόταση:':'Editorial recommendation:'));assert.deepEqual(selected,[]);
+  }
+  await render({proposals:{...raw,topics:[bad]},gr,busy:false,onSelect:i=>selected.push(i),images:[]});
+  assert.equal(document.querySelectorAll('.nyra-topic-grid>article').length,0);assert.equal(document.querySelectorAll('button').length,0);assert.deepEqual(selected,[]);
+ }));
+}
+test('valid direct and conditional cards retain recommendation/actions without any test selection or network call',async()=>mounted(async({render})=>{
+ const d={...assessProposals(eligibilityData([directImpact,conditionalImpact],1),eligibilitySources,{now:Date.parse('2026-12-30T12:00:00Z')}),sources:eligibilitySources};
+ await render({proposals:d,gr:true,busy:false,onSelect:()=>assert.fail('Writing must not start'),images:[]});
+ assert.equal(document.querySelectorAll('.nyra-topic-grid>article').length,2);assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,2);assert(document.body.textContent.includes('Συντακτική πρόταση: '+conditionalImpact.title));
+}));
+test('filtering a stale shortlist preserves the original valid selection index rather than selecting the excluded topic',async()=>mounted(async({render})=>{
+ const selected=[],d={...eligibilityData([meeting,directImpact],1),status:'complete',discovery_policy:'nyra-discovery-0.3',sources:eligibilitySources};
+ await render({proposals:d,gr:true,busy:false,onSelect:i=>selected.push(i),images:[]});
+ await act(async()=>document.querySelector('.nyra-topic-grid button').click());
+ assert.deepEqual(selected,[1]); // Local spy only: no API, article creation or writing.
+}));
 let dir,Results,Lab;
 before(async()=>{
  dir=await mkdtemp(join(tmpdir(),'nyra-topic-result-ui-'));const file=join(dir,'lab.mjs');

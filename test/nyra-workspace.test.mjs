@@ -7,7 +7,8 @@ import { usageCost, stageEstimate } from '../supabase/functions/nyra-api/lib/cos
 import { validateProposals } from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import { seal, unseal } from '../supabase/functions/nyra-api/lib/api.mjs';
 import { PROMPT_VERSION } from '../supabase/functions/nyra-api/lib/instructions.mjs';
-import {judged,shortlist} from './proposal-fixture.mjs';
+import {judged,shortlist,searchResults} from './proposal-fixture.mjs';
+import {meeting,falseAvailability,directImpact,eligibilitySources,eligibilityData,searchResponse} from './fixtures/nyra-eligibility-cases.mjs';
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';
@@ -16,6 +17,24 @@ const env={NYRA_ENABLED:'true',OPENAI_API_KEY:'not-real',NYRA_MODEL:'gpt-6-astra
 const report={id:'research',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:[{url:source}]}},{type:'message',content:[{type:'output_text',text:'Source findings',annotations:[{type:'url_citation',url:source}]}]}]};
 const article={title:'An article',summary:'Summary',thesis:'Thesis',original_contribution:'Contribution',counterargument:'Counterargument',paragraphs:[{text:'word '.repeat(600).trim(),source_urls:[source],evidence_ids:[]}],uncertainties:[],editor_note:'Note'};
 const output=(value,id='output')=>({id,status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]});
+test('audited eligibility failures persist no selected article and cannot bypass the UI through a direct request',async()=>{
+ const result=searchResponse(eligibilityData([meeting,falseAvailability,directImpact],0));
+ const s=await setup([result],{now:()=>Date.parse('2026-12-30T12:00:00Z')});try{
+  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
+  assert.equal(w.state.proposals.topics.length,1);assert.equal(w.state.proposals.recommendation,null);assert.equal(w.state.proposals.rejected.length,2);assert.equal(w.state.drafts.length,0);assert.equal(s.requests.length,1);
+  assert.equal(Number(w.steps[0].cost),usageCost('gpt-6.1-sol',result).usd);
+  const cost=w.spent,steps=JSON.stringify(w.steps);
+  // Simulate an older/stale stored shortlist. Selection rechecks server-side
+  // source evidence rather than accepting a client receipt or model verdict.
+  for(const bad of [meeting,falseAvailability]){
+   const state={...w.state,proposals:{...w.state.proposals,topics:[bad],sources:eligibilitySources,recommendation:{topic_index:0,reason:'Positive model verdict'}}};
+   await s.pg.query('update nyra_work set state=$1 where id=$2',[state,w.id]);
+   assert.equal((await s.create({selected_from:w.id,selected_index:0})).error,'INVALID_SELECTION');
+  }
+  const after=(await s.call('/work/'+w.id)).data;assert.equal(after.spent,cost);assert.equal(JSON.stringify(after.steps),steps);assert.equal(s.requests.length,1);
+  assert.equal((await s.pg.query("select count(*)::int as n from nyra_work where kind='article'")).rows[0].n,0);
+ }finally{await s.pg.close();}
+});
 async function setup(outputs=[],handlerOptions={}) {
  const f=await fixture();
  await f.pg.exec(await readFile(new URL('../supabase/migrations/20261022073258_nyra_persistent_editorial_workspace.sql',import.meta.url),'utf8'));
@@ -190,7 +209,7 @@ test('unknown provider charges retain reservations and stop until explicit conti
 });
 test('three current proposals require explicit owner selection before any article call',async()=>{
  const topics=[0,1,2].map(i=>({what_happened:'Synthetic actual event '+i,reader_importance:'Reader consequence',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',title:'Topic '+i,sector:['economy','politics','work'][i],why_now:'A dated development',event_date:'2026-12-28',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A consequence',counterargument:'A challenge',format:'signal',source_urls:[source+'?event='+i]}));
- const proposalOutput=output(shortlist(topics,{topic_index:1,reason:'Editorial reader value'}));proposalOutput.output.unshift({...report.output[0],action:{type:'search',sources:topics.map(t=>({url:t.source_urls[0]}))}});
+ const proposalOutput=output(shortlist(topics,{topic_index:1,reason:'Editorial reader value'}));proposalOutput.output.unshift({...report.output[0],action:{type:'search',sources:topics.map(t=>({url:t.source_urls[0]}))},results:searchResults(topics.map(t=>({url:t.source_urls[0]})))});
  const s=await setup([proposalOutput],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
  let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
  assert.equal((await s.call('/work/'+w.id+'/settings',{model:'gpt-6.1-sol',budget:3,auto_repairs:true,resume:true})).data.error,'WORK_PAUSED_OR_DONE');
@@ -347,7 +366,7 @@ test('partial proposals persist usable candidates, real costs and failure diagno
  const topics=[0,1,2].map(i=>({title:'Candidate '+i,sector:'work',what_happened:'A separate event '+i,reader_importance:'A reader consequence',why_now:'Current decision',event_date:'2026-12-28',publication_date:'2026-12-28',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'Thesis',original_angle:'Angle',counterargument:'Counterview',format:'signal',source_urls:[source+'?event='+i]}));
  const validSources=topics.map(t=>({url:t.source_urls[0]}));topics[2].source_urls=['https://fabricated.example/unsupported'];
  const response=output(shortlist(topics,{topic_index:0,reason:'Editorial merit'}));
- response.output.unshift({type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:validSources}});
+ response.output.unshift({type:'web_search_call',id:'search',status:'completed',action:{type:'search',sources:validSources},results:searchResults(validSources)});
  const s=await setup([response],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
   let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
   assert.equal(w.state.stage,'selection');assert.equal(w.state.proposals.status,'partial');assert.equal(w.state.proposals.topics.length,2);
@@ -371,7 +390,7 @@ test('a failed discovery cannot be resumed through generic settings or silently 
 test('one to three editorially qualified topics persist as complete without starting an article or replaying discovery',async()=>{
  for(const count of [1,2,3]){
   const topics=Array.from({length:count},(_,i)=>judged({title:'A supported new public decision '+i,sector:'work',what_happened:'An institution enacted a distinct rule '+i,reader_importance:'A real reader consequence',why_now:'Implementation begins now',event_date:'2026-12-28',publication_date:'2026-12-28',event_key:'decision '+i,discovery_window:'7_days',central_question:'Who can appeal?',provisional_thesis:'Appeal rights matter',original_angle:'Practical effects',counterargument:'Compliance cost',format:'signal',source_urls:[source+'?event='+i]}));
-  const result=output(shortlist(topics,{topic_index:0,reason:'The strongest reader consequence'}));result.output.unshift({type:'web_search_call',id:'s',status:'completed',action:{sources:topics.map(t=>({url:t.source_urls[0]}))}});
+  const result=output(shortlist(topics,{topic_index:0,reason:'The strongest reader consequence'}));result.output.unshift({type:'web_search_call',id:'s',status:'completed',action:{sources:topics.map(t=>({url:t.source_urls[0]}))},results:searchResults(topics.map(t=>({url:t.source_urls[0]})))});
   const s=await setup([result],{now:()=>Date.parse('2026-12-29T12:00:00Z')});try{
    let w=await s.create({kind:'topics'});w=(await s.call('/work/'+w.id+'/step',{seq:0})).data;
    assert.equal(w.state.stage,'selection');assert.equal(w.state.proposals.status,'complete');assert.equal(w.state.proposals.topics.length,count);assert.equal(w.state.drafts.length,0);assert.equal(w.steps[0].status,'completed');assert.equal(w.steps[0].error,null);assert.equal(s.requests.length,1);

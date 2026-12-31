@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Ajv from 'ajv';
 import {assessProposals,proposalFieldIssues,proposeTopics,PROPOSAL_SCHEMA,DISCOVERY_POLICY,DISCOVERY_INSTRUCTIONS,EDITORIAL_CHECKS,ProposalValidationError} from '../supabase/functions/nyra-api/lib/proposals.mjs';
-import {judged,shortlist} from './proposal-fixture.mjs';
+import {judged,shortlist,supportedSources,searchResults} from './proposal-fixture.mjs';
 const now=Date.parse('2026-12-30T12:00:00Z');
-const sources=[0,1,2].map(i=>({url:'https://reporting.example/event-'+i,title:'Synthetic event source '+i}));
+const sources=supportedSources([0,1,2].map(i=>({url:'https://reporting.example/event-'+i,title:'Synthetic event source '+i})));
 const topic=i=>judged({title:['A new rule changes how employers use AI','Who can challenge an automated hiring decision?','A school AI rollout brings a new privacy choice'][i],sector:'work',what_happened:'An institution announced a distinct binding decision '+i,why_now:'The decision takes effect this week.',reader_importance:'People can challenge decisions affecting their opportunities.',event_date:'2026-12-29',publication_date:'2026-12-29',event_key:'binding-decision-'+i,discovery_window:'7_days',central_question:'How does the change affect access?',provisional_thesis:'The appeal mechanism matters as much as the tool.',original_angle:'Connect the new rule to practical choices.',counterargument:'The new process may increase compliance work.',format:'signal',source_urls:[sources[i].url]});
 const data=(n=3)=>shortlist(Array.from({length:n},(_,i)=>topic(i)),{topic_index:n?0:null,reason:n?'The strongest consequence for reader decisions.':null});
 const assess=d=>assessProposals(d,sources,{now});
 const ajv=new Ajv({allErrors:true});const schemaValid=ajv.compile(PROPOSAL_SCHEMA);
-const output=d=>({id:'synthetic-response',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{id:'search',type:'web_search_call',status:'completed',action:{type:'search',sources}},{type:'message',content:[{type:'output_text',text:JSON.stringify(d),annotations:[]}]}]});
+const output=d=>({id:'synthetic-response',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{id:'search',type:'web_search_call',status:'completed',action:{type:'search',sources},results:searchResults(sources)},{type:'message',content:[{type:'output_text',text:JSON.stringify(d),annotations:[]}]}]});
 
 test('schema and runtime reject unconstrained format/empty fields with specific non-value diagnostics',()=>{
  const good=data();assert(schemaValid(good),JSON.stringify(schemaValid.errors));

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {sourceURLKey} from '../supabase/functions/nyra-api/lib/source-url.mjs';
 import {assessProposals,validateProposals,proposeTopics} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import {extractEvidence} from '../supabase/functions/nyra-api/lib/api.mjs';
-import {judged,shortlist} from './proposal-fixture.mjs';
+import {judged,shortlist,supportedSources,searchResults} from './proposal-fixture.mjs';
 const now=Date.parse('2026-12-29T12:00:00Z');
-const sources=[0,1,2].map(i=>({url:`https://news.example/event-${i}?id=${i}`,title:'Synthetic source '+i}));
+const sources=supportedSources([0,1,2].map(i=>({url:`https://news.example/event-${i}?id=${i}`,title:'Synthetic source '+i})));
 const topic=i=>judged({title:'Different topic '+i,sector:['work','investment','education'][i],what_happened:'Actual distinct event '+i,why_now:'Decision announced this week',reader_importance:'A consequence for readers',event_date:'2026-12-28',publication_date:'2026-12-29',event_key:'event '+i,discovery_window:'7_days',central_question:'Who decides?',provisional_thesis:'A position',original_angle:'A connection',counterargument:'A credible alternative',format:'signal',source_urls:[sources[i].url]});
 const data=()=>shortlist([0,1,2].map(topic),{topic_index:1,reason:'The strongest reader consequence, not a popularity measurement.'});
 const assess=d=>assessProposals(d,sources,{now});
-const response=d=>({id:'synthetic',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'s',status:'completed',action:{type:'search',sources}},{type:'message',content:[{type:'output_text',text:JSON.stringify(d),annotations:[]}]}]});
+const response=d=>({id:'synthetic',status:'completed',usage:{input_tokens:100,output_tokens:100},output:[{type:'web_search_call',id:'s',status:'completed',action:{type:'search',sources},results:searchResults(sources)},{type:'message',content:[{type:'output_text',text:JSON.stringify(d),annotations:[]}]}]});
 test('safe URL equivalence maps only verified resources, preserves meaningful URL distinctions',()=>{
  assert.notEqual(sourceURLKey('https://news.example/#/article-a'),sourceURLKey('https://news.example/#/article-b'));
  assert.equal(sourceURLKey('https://news.example/a?q=a%20b&utm_source=x'),sourceURLKey('https://news.example/a?q=a%20b'));

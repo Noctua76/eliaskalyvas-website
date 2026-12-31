@@ -1,6 +1,7 @@
 import { CORE_INSTRUCTIONS } from './instructions.mjs';
 import { responseText, extractEvidence, researchActions } from './api.mjs';
 import { sourceIndex, sourceURLKey } from './source-url.mjs';
+import {bindReaderEvidence,readerEligibilityIssues,READER_ELIGIBILITY_POLICY} from './reader-eligibility.mjs';
 
 export const DISCOVERY_POLICY='nyra-discovery-0.3';
 export const SECTORS=['economy','technology','ai','entrepreneurship','investment','society','politics','education','work'];
@@ -34,6 +35,7 @@ Every proposal must clearly answer: What changes for the person reading this? Pr
 Set impact_status=current for a documented effect already applying to readers and impact_condition=null. For a substantiated future/conditional effect, set impact_status=conditional and write impact_condition as the exact short prerequisite clause; include that SAME clause verbatim inside reader_importance. In ONE natural sentence, reader_importance must identify who is affected, what changes, when, and any prerequisite in that same sentence. Distinguish an announced or possible change from an effect already in force. If there is no supported practical consequence yet, omit the topic; impact_status=monitor cannot be selected. Explicitly assess reader_consequence and reader_timing_clear rather than setting them true to fill a quota.
 Write proposed_opening as ONE or TWO short reader-facing sentences, a preview of the approach, never an article draft. Connect the documented development to the reader's experience; use a question only when helpful. Do not invent a person's experience, facts, consequences, access to data or certainty about a conditional effect. Assess opening_grounded against the same source evidence. A Claude/device-privacy story is an example of reader relevance, not a required topic or a license to assert unverified Claude behavior. Apply this judgment equally to non-technology subjects.
 For each selected development, craft title as a reader-facing anchor: immediately clear, relevant, interesting, accurate, supported by the cited event and naturally voiced. Prefer a strong informative headline when appropriate; questions and other clear journalistic forms are also valid. Avoid unexplained references, vague philosophy, academic language, exaggerated claims, clickbait and repeated templates. Supply headline_rationale and optionally one alternative_title (null if unnecessary); apply the SAME accuracy and quality criteria to both titles. Do not exaggerate to create engagement.
+Source snippets returned by the existing search must establish an operative practical change; a discussion or meeting without a decision is insufficient even when a URL is valid. For conditional effects, the prerequisite must govern the consequence, not merely appear on the card. Do not promise that applications are already open or that approval is irrelevant when the source says approval and opening are pending. Do not describe the search snippets as a full-page capture.
 Before returning, explicitly assess every editorial_checks criterion. A false or uncertain criterion means the candidate should be omitted; never set all true merely to pass validation. Reasons must be supported by the event, not alleged popularity. Recommend one retained candidate by zero-based topic_index and ONE concise comparative sentence explaining why it deserves more of the reader's attention. If none qualify, topics=[], recommendation={topic_index:null,reason:null}, and a specific no_topics_reason; otherwise no_topics_reason=null. Use exactly lowercase format signal or essay, and fill every required non-null text field substantively within its schema bound.
 One bounded discovery only. No drafting, publishing, scheduling or paid retry. Only explicit Owner selection can start article work.`;
 
@@ -98,6 +100,10 @@ export function assessProposals(data,sources,{now=Date.now()}={}){
    if(failed.length){reason=failed.some(k=>!k.startsWith('headline_'))?'NOT_NEWSWORTHY':'HEADLINE_QUALITY_NOT_MET';issues.push(...failed.map(k=>issue('editorial_checks.'+k,'NOT_MET')));}
   }
   if(!reason){
+   const failures=readerEligibilityIssues(t,sources);
+   if(failures.length){reason='READER_IMPACT_NOT_READY';issues.push(...failures);}
+  }
+  if(!reason){
    const title=normalized(t.title),event=normalized(t.event_key),description=normalized(t.what_happened),sameSources=t.event_date+':'+mapped.map(sourceURLKey).sort().join('|');
    if(titles.has(title)||events.has(event)||events.has(description)||eventSources.has(sameSources)){reason='DUPLICATE_TOPIC_OR_EVENT';issues.push(issue('event_key','DUPLICATE_TOPIC_OR_EVENT'));}
    else{titles.add(title);events.add(event);events.add(description);eventSources.add(sameSources);}
@@ -110,7 +116,7 @@ export function assessProposals(data,sources,{now=Date.now()}={}){
  const recommendation=preferred>=0&&!textIssues(proposed.reason,'recommendation.reason').length?{topic_index:preferred,reason:proposed.reason}:null;
  const empty=data.topics.length===0&&!!data.no_topics_reason&&proposed?.topic_index===null&&proposed?.reason===null;
  return {topics,rejected,recommendation,status:empty?'empty':topics.length?(!rejected.length&&recommendation?'complete':'partial'):'failed',
-  discovery_policy:DISCOVERY_POLICY,no_topics_reason:empty?data.no_topics_reason:null,
+  discovery_policy:DISCOVERY_POLICY,reader_eligibility_policy:READER_ELIGIBILITY_POLICY,no_topics_reason:empty?data.no_topics_reason:null,
   diagnostics:!recommendation&&!empty?['RECOMMENDATION_REQUIRES_VERIFIED_TOPIC']:[],
   date_validation:'calendar_and_window_checked; 3-day band is calendar precision, not proof of an exact 72-hour timestamp',
   editorial_validation:'model editorial assessment enforced with source provenance; semantic judgments and facts still require editorial review'};
@@ -121,7 +127,7 @@ export function validateProposals(data,sources,options){
  return result.topics;
 }
 export async function proposeTopics({env,fetcher,signal,assignment,now}){
- const result=await fetcher('https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.OPENAI_API_KEY},signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),body:JSON.stringify({model:env.NYRA_MODEL,store:false,instructions:CORE_INSTRUCTIONS+'\n'+DISCOVERY_INSTRUCTIONS,input:JSON.stringify({current_date:new Date(now()).toISOString().slice(0,10),current_time_utc:new Date(now()).toISOString(),language:assignment.language,direction:assignment.direction}),tools:[{type:'web_search'}],tool_choice:'required',max_tool_calls:8,include:['web_search_call.action.sources'],max_output_tokens:5000,text:{format:{type:'json_schema',name:'nyra_topics',strict:true,schema:PROPOSAL_SCHEMA}}})});
+ const result=await fetcher('https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.OPENAI_API_KEY},signal:AbortSignal.any([signal,AbortSignal.timeout(105000)]),body:JSON.stringify({model:env.NYRA_MODEL,store:false,instructions:CORE_INSTRUCTIONS+'\n'+DISCOVERY_INSTRUCTIONS,input:JSON.stringify({current_date:new Date(now()).toISOString().slice(0,10),current_time_utc:new Date(now()).toISOString(),language:assignment.language,direction:assignment.direction}),tools:[{type:'web_search'}],tool_choice:'required',max_tool_calls:8,include:['web_search_call.action.sources','web_search_call.results'],max_output_tokens:5000,text:{format:{type:'json_schema',name:'nyra_topics',strict:true,schema:PROPOSAL_SCHEMA}}})});
  if(!result.ok)throw new Error(result.status===429?'PROVIDER_LIMIT':'PROVIDER_ERROR');
  const output=await result.json();
  let data;try{data=JSON.parse(responseText(output));}catch(e){if(e instanceof SyntaxError)throw new ProposalValidationError([issue('response','INVALID_JSON')]);throw e;}
@@ -133,6 +139,7 @@ export async function proposeTopics({env,fetcher,signal,assignment,now}){
   if(e.message!=='RESEARCH_WITHOUT_SOURCES'||!Array.isArray(data?.topics)||data.topics.length!==0||!searches.length)throw e;
   evidence={sources:[],annotations:[],calls:searches.map(c=>({id:c.id,status:c.status,action:c.action}))};
  }
- const assessment=assessProposals(data,evidence.sources,{now:now()});
- return {...assessment,sources:evidence.sources,annotations:evidence.annotations,research_actions:researchActions(evidence.calls),created_at:new Date(now()).toISOString(),model:env.NYRA_MODEL,usage:output.usage};
+ const sources=bindReaderEvidence(output,evidence.sources);
+ const assessment=assessProposals(data,sources,{now:now()});
+ return {...assessment,sources,annotations:evidence.annotations,research_actions:researchActions(evidence.calls),created_at:new Date(now()).toISOString(),model:env.NYRA_MODEL,usage:output.usage};
 }

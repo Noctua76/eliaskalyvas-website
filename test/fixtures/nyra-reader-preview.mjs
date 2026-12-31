@@ -1,6 +1,6 @@
 // SYNTHETIC editorial fixtures, including the Owner's illustrative Claude angle.
 // These are not verified news reports, live search results or licence assertions.
-import {judged} from '../proposal-fixture.mjs';
+import {judged,supportedSources} from '../proposal-fixture.mjs';
 const base={event_date:'2026-12-29',publication_date:'2026-12-29',discovery_window:'7_days',format:'signal',central_question:'Τι αλλάζει πρακτικά για τον αναγνώστη;',provisional_thesis:'Η σημασία μιας εξέλιξης κρίνεται από τις συνέπειές της για τον άνθρωπο.',original_angle:'Από την ανακοίνωση στην καθημερινή εμπειρία.',counterargument:'Χρειάζεται προσοχή στους περιορισμούς και στις εξαιρέσεις.'};
 export const readerTopics=[
  judged({...base,sector:'ai',event_key:'synthetic-claude-device-check',
@@ -31,4 +31,6 @@ export const readerTopics=[
   who_affected:'Επιλέξιμοι άνεργοι, εφόσον εγκριθεί και ανοίξει το πρόγραμμα.',why_significant:'Θα μπορούσε να μειώσει το κόστος πρόσβασης σε νέες δεξιότητες.',
   source_urls:['https://example.invalid/fixtures/proposed-training-programme']}),
 ];
-export const readerProposals={discovery_policy:'nyra-discovery-0.3',status:'complete',topics:readerTopics.slice(0,2),recommendation:{topic_index:1,reason:'Το εισιτήριο αξίζει πρώτο την προσοχή επειδή επηρεάζει ήδη ένα καθημερινό έξοδο του αναγνώστη.'},rejected:[],no_topics_reason:null,created_at:'2026-12-30T12:00:00Z'};
+export const readerSources=supportedSources(readerTopics.map(t=>({url:t.source_urls[0],title:'Synthetic source'})));
+readerSources[2].reader_evidence=[{call_id:'synthetic-search',text:'The programme requires approval and applications are not yet open. If approved, eligible people will be able to apply.'}];
+export const readerProposals={discovery_policy:'nyra-discovery-0.3',status:'complete',sources:readerSources,topics:readerTopics.slice(0,2),recommendation:{topic_index:1,reason:'Το εισιτήριο αξίζει πρώτο την προσοχή επειδή επηρεάζει ήδη ένα καθημερινό έξοδο του αναγνώστη.'},rejected:[],no_topics_reason:null,created_at:'2026-12-30T12:00:00Z'};

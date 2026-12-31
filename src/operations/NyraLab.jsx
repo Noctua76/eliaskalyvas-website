@@ -5,6 +5,7 @@ import NyraFinalPublication from './NyraFinalPublication.jsx';
 import NyraPresentation from './NyraPresentation.jsx';
 import { callAdmittedStep } from './nyra-workflow.mjs';
 import { topicPreviewImage } from '../../supabase/functions/nyra-api/lib/image-search.mjs';
+import {readerSelectable} from '../../supabase/functions/nyra-api/lib/reader-eligibility.mjs';
 const MODELS=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
 const names={'gpt-6.1-sol':'GPT-6.1 Sol','gpt-6-astra':'GPT-6 Astra','gpt-6-luna':'GPT-6 Luna'};
 const usd=n=>'$'+Number(n||0).toFixed(4);
@@ -59,13 +60,17 @@ function TopicImagePreview({ image, gr, onLookup }) {
 }
 
 export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageLookup}) {
-  const topics=Array.isArray(proposals.topics)?proposals.topics:[];
+  const storedTopics=Array.isArray(proposals.topics)?proposals.topics:[];
+  const readerGuard=proposals.discovery_policy==='nyra-discovery-0.3';
+  const retained=storedTopics.map((topic,index)=>({topic,index})).filter(({topic})=>!readerGuard||readerSelectable(topic,proposals.sources));
+  const topics=retained.map(v=>v.topic);
   const r=proposals.recommendation;
-  const recommendation=Number.isInteger(r?.topic_index)&&r.topic_index>=0&&r.topic_index<topics.length&&typeof r.reason==='string'&&r.reason.trim()?r:null;
+  const recommendedIndex=Number.isInteger(r?.topic_index)?retained.findIndex(v=>v.index===r.topic_index):-1;
+  const recommendation=recommendedIndex>=0&&typeof r.reason==='string'&&r.reason.trim()?{...r,topic_index:recommendedIndex}:null;
   // Historical/inconsistent records must never be displayed as fully prioritized.
   const currentPolicy=['nyra-discovery-0.2','nyra-discovery-0.3'].includes(proposals.discovery_policy);
   const empty=currentPolicy&&proposals.status==='empty'&&!topics.length&&!recommendation&&typeof proposals.no_topics_reason==='string'&&proposals.no_topics_reason.trim();
-  const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
+  const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&topics.length===storedTopics.length&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
   const selectable=state==='complete'||state==='partial';
   return <section className="ops-panel" data-proposal-status={state}>
     <h3>{gr?'Προτεινόμενα θέματα':'Proposed topics'}</h3>
@@ -77,6 +82,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
       ?(currentPolicy?(gr?`Μερικό αποτέλεσμα: ${topics.length} διαθέσιμα θέματα· υπάρχουν απορρίψεις ή εκκρεμεί αξιόπιστη σύσταση.`:`Partial result: ${topics.length} retained topics; some candidates were rejected or a reliable recommendation is missing.`):(gr?`Μερικό αποτέλεσμα: ${topics.length} από τις 3 έγκυρες προτάσεις.`:`Partial result: ${topics.length} of 3 valid proposals.`))
       :(gr?'Αποτυχία αναζήτησης: καμία έγκυρη πρόταση. Δεν υπάρχει διαθέσιμο θέμα για επιλογή.':'Discovery failed: no valid proposals. No topic is available for selection.')}</p>
     {state==='empty'&&<p>{proposals.no_topics_reason}</p>}
+    {readerGuard&&topics.length<storedTopics.length&&<p role="status">{gr?'Θέματα χωρίς επαρκή τεκμηρίωση πρακτικού αντίκτυπου ή με αντιφατική υπόσχεση αποκλείστηκαν από επιλογή και σύσταση.':'Topics with insufficient reader-impact evidence or contradictory promises were excluded from selection and recommendation.'}</p>}
     {currentPolicy&&selectable&&<p>{gr?'Επιλέγονται έως τρία ουσιαστικά θέματα· δεν συμπληρώνεται υποχρεωτικά τριάδα.':'Up to three substantive developments are selected; there is no quota to fill.'}</p>}
     {selectable&&<p className="nyra-meta">{gr?'Διάβασε τι αλλάζει για τον αναγνώστη πριν επιλέξεις. Το άνοιγμα της προεπισκόπησης δεν ξεκινά συγγραφή ή χρεώσιμη αναζήτηση.':'Read what changes for the reader before choosing. Opening a preview does not start writing or a paid search.'}</p>}
     {!currentPolicy&&state==='partial'&&topics.length<3&&<p>{gr?`Λείπουν ${3-topics.length} έγκυρες προτάσεις από το ζητούμενο σύνολο των τριών.`:`${3-topics.length} valid proposals are missing from the requested set of three.`}</p>}
@@ -84,12 +90,12 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
     {selectable&&recommendation&&<p><strong>{gr?'Συντακτική πρόταση: ':'Editorial recommendation: '}{topics[recommendation.topic_index].title}</strong> — {recommendation.reason}</p>}
     {proposals.created_at&&<p>{gr?'Έρευνα: ':'Researched: '}{new Date(proposals.created_at).toLocaleString()}</p>}
     {selectable&&<div className="nyra-topic-grid">{topics.map((t,i)=>{
-      const preview=topicPreviewImage(images?.[i]);
+      const originalIndex=retained[i].index,preview=topicPreviewImage(images?.[originalIndex]);
       return <article key={i}>
         <p className="ops-eyebrow">{t.sector} · {t.event_date}</p>
         <h3>{t.title}</h3>
         {images===null ? <p className="nyra-meta">{gr?'Φόρτωση εικόνας…':'Loading image…'}</p>
-          : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(i,file):undefined} />}
+          : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(originalIndex,file):undefined} />}
         <details className="nyra-topic-preview" open>
           <summary>{gr?'Προεπισκόπηση θέματος':'Topic preview'}</summary>
           <section data-preview-field="reader-impact">
@@ -122,7 +128,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
             <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
           </details>
           <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
-          <button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+          <button disabled={busy} onClick={()=>onSelect(originalIndex)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
         </details>
       </article>;
     })}</div>}
