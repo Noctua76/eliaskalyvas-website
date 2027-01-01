@@ -1,6 +1,6 @@
 import {sourceIndex,sourceURLKey} from './source-url.mjs';
 
-export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.2';
+export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.3';
 const fold=s=>(typeof s==='string'?s:'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/gu,' ').trim();
 const issue=(field,code)=>({field,code});
 
@@ -78,6 +78,100 @@ function evidenceUnits(text,condition){
  }).map(s=>s.trim()).filter(Boolean);
 }
 
+// Field-level source alignment. Editorial wrappers can vary, but factual content
+// must remain inside this claim's supported vocabulary. Equivalences preserve
+// direction and audience: e.g. cheaper/lower, not cheaper/higher; school pupils
+// are not university students. Unknown paraphrases fail closed, never trigger a
+// second model call. No model-supplied "supported" flag can override this check.
+const conceptGroups=[
+ ['decrease','reduce reduced reduces reduction reducing decrease decreases decreased decreasing lower lowered lowering less cheaper smaller cut cuts μειωνεται μειωνονται μειωση μειωμενη μειωμενο μειωμενες μειωμενα μειωμενης μειωμενων μειωνει μειωνουν λιγοτερο λιγοτερα χαμηλοτερο χαμηλοτερα χαμηλοτερη φθηνοτερο φθηνοτερα φθηνοτερη'],
+ ['increase','more increase increases increased increasing higher rise rises rising raise raises raised αυξανεται αυξανονται αυξηση αυξημενο αυξημενη αυξημενα αυξανει αυξανουν περισσοτερο περισσοτερα ακριβοτερο ακριβοτερη υψηλοτερο'],
+ ['cost','cost costs charge charges charging fee fees expense expenses bill bills fare fares price prices κοστος χρεωση χρεωσεις χρεωσεων τιμη τιμες τιμης τιμων εισιτηριο εισιτηριου εισιτηρια λογαριασμος λογαριασμου λογαριασμοι'],
+ ['eligible','eligible qualifying entitled beneficiaries δικαιουχος δικαιουχοι δικαιουχους δικαιουχων επιλεξιμος επιλεξιμοι επιλεξιμους επιλεξιμων'],
+ ['patient','patient patients ασθενης ασθενεις ασθενων'],
+ ['resident','resident residents inhabitant inhabitants κατοικος κατοικοι κατοικους κατοικων'],
+ ['employee','employee employees worker workers staff εργαζομενος εργαζομενοι εργαζομενους εργαζομενων'],
+ ['pupil','pupil pupils schoolchild schoolchildren μαθητης μαθητες μαθητων'],
+ ['student','student students φοιτητης φοιτητες φοιτητων'],
+ ['retiree','retiree retirees pensioner pensioners συνταξιουχος συνταξιουχοι συνταξιουχους συνταξιουχων'],
+ ['unemployed','unemployed jobless ανεργος ανεργοι ανεργους ανεργων'],
+ ['user','user users χρηστης χρηστες χρηστων'],
+ ['passenger','passenger passengers commuter commuters επιβατης επιβατες επιβατων'],
+ ['household','household households νοικοκυριο νοικοκυρια νοικοκυριων'],
+ ['approve','approval approve approves approved ratify ratified ratification εγκριση εγκρισης εγκριθει εγκριθουν εγκριθηκε'],
+ ['open','open opens opened opening ανοιξει ανοιξουν ανοιξαν ανοιγμα ανοιχτες'],
+ ['training','training retraining καταρτιση καταρτισης επανακαταρτιση επανακαταρτισης εκπαιδευση εκπαιδευσης'],
+ ['free','free δωρεαν'],
+ ['access','access προσβαση προσβασης'],
+ ['service','service services υπηρεσια υπηρεσιες υπηρεσιων'],
+ ['flexible','flexible flexibility ευελικτο ευελικτα ευελιξια'],
+ ['pay','pay pays paying πληρωνει πληρωνουν πληρωνεις κοστιζει κοστιζουν'],
+ ['hours','hours timetable timetables ωραριο ωραριου ωρες'],
+ ['collect','collect collects collected collecting collection συλλεγει συλλεγουν συλλεγεται συλλεγονται συλλεξει συλλογη'],
+ ['device','device devices συσκευη συσκευης συσκευες συσκευων'],
+ ['data','data στοιχεια στοιχειων'],
+ ['check','check checks ελεγχος ελεγχο ελεγχου'],
+ ['agreement','agreement συμφωνια συμφωνιας'],
+ ['programme','programme program προγραμμα προγραμματος'],
+ ['application','application applications apply submit αιτηση αιτησεις αιτησεων'],
+ ['today','today σημερα'],
+ ['now','now currently ηδη τωρα πλεον'],
+];
+const concepts=new Map(conceptGroups.flatMap(([key,words])=>words.split(' ').map(word=>[word,key])));
+const presentationWords=new Set(('the a an of for to in on by at and with as is are was were be been being it its this that these those your you their they them we our own from under into through does do did has have had can will would could may might if when after before only then once still yet already not no cannot never without subject provided pending requires require needed needs need first must until about what which who how why much mean means meaning know learn understand offer offers get gets pay pays gain benefit benefits affect affects changes change new reader readers question example synthetic what happens happened '+
+ 'ο η το οι τα την τον της του των τις τους ενας ενα μια με για σε απο στον στην στο στους στις στα και η ως που πως τι ποιος ποια ποιο ποιοι ποιες ποιαν ποτε γιατι ποσο σου σας μας τους αυτος αυτη αυτο αυτα αυτες των ειναι ηταν εχει εχουν θα αν εφοσον οταν μετα πριν μονο τοτε πρωτα ακομη ηδη μεχρι μπορει μπορουν μπορεις μπορουσε μπορουσαν ενδεχεται χρειαζεται χρειαζονται χρειαστει πρεπει υπο προϋποθεσεις προϋποθεση προτου δεν μην χωρις ουτε οχι σημαινει αλλαζει αλλαζουν γνωριζεις μαθεις δεις δινει δωσουν λαβουν υποβαλουν συμμετασχεις συμμετασχουν διεκδικησουν διεκδικησεις παραδειγμα συνθετικο νεα νεο νεες νεων εκκρεμει εκκρεμουν help helps about γινεται γινονται case περιπτωση λαμβανουν μεσω να μαθει μπορεσεις απαιτει απαιτουν ισχυει ισχυ υλοποιηση αρχιζει').split(' ').map(word=>concepts.get(word)||stem(word)));
+const conceptTerms=text=>clean(text).split(' ').filter(Boolean).map(word=>concepts.get(word)||stem(word));
+const factualTerms=text=>conceptTerms(text).filter(word=>!presentationWords.has(word));
+const conceptFacet=(text,facet)=>{
+ const words=new Set(conceptTerms(text)),required=conceptTerms(facet).filter(w=>!presentationWords.has(w));
+ return required.length>0&&required.every(w=>words.has(w));
+};
+const fieldSentences=text=>fold(text).split(/[.!?;\n]+/u).map(s=>s.trim()).filter(Boolean);
+const denial=/\b(?:not yet|cannot yet|does not mean|can(?:not|'t) already)\b|(?:δεν[^,.!?;]{0,40}(?:ακομη|ηδη)|δεν σημαινει)/u;
+const negative=/\b(?:not|no|never|cannot)\b|(?:^|\s)(?:δεν|οχι|ουτε|μην|χωρις)(?:\s|$)/u;
+const uncertain=/\b(?:could|might|may|would)\b|(?:ενδεχεται|θα μπορουσ|υπο προϋποθεσεις)/u;
+const certainty=/\b(?:definitely|certainly|guaranteed|unconditionally|irrespective|regardless)\b|(?:σιγουρα|βεβαια|βεβαιο|εγγυημεν|ανεξαρτητα|οπωσδηποτε)/u;
+const currentPromise=/\b(?:(?:is|are) (?:now |already )?available|can (?:already )?(?:apply|submit|get|receive)|apply now|is (?:now )?open)\b|(?:ειναι[^,.!?;]{0,20}διαθεσιμ|μπορ[^,.!?;]{0,25}(?:υποβαλ|καν[^ ]* αιτηση)|δεχεται ηδη)/u;
+function conditionGoverns(sentence,condition){
+ const s=fold(sentence),prerequisite=conceptTerms(condition).filter(w=>!presentationWords.has(w));
+ if(!prerequisite.length||!prerequisite.every(w=>conceptTerms(s).includes(w)))return false;
+ // A conditional lead governs its consequent. A suffix must explicitly be a
+ // necessary condition; merely mentioning approval or "before approval" fails.
+ return /^(?:if |provided |αν |εφοσον )/u.test(s)||/\b(?:only if|subject to|provided that)\b|(?:μονο αν|μονο μετα|υπο την προϋποθεση|εφοσον )/u.test(s);
+}
+function cardFieldIssues(t,witness){
+ const c=t.reader_claim,issues=[];
+ const supported=new Set(factualTerms([c.subject,c.change,c.audience,c.when,t.impact_condition||'',witness].join(' ')));
+ const groups=new Set(['patient','resident','employee','pupil','student','retiree','unemployed','user','passenger','household']);
+ const affected=new Set(conceptTerms(c.audience)),effect=new Set(conceptTerms(c.change));
+ // Reuse only the bound assertion, never another measure's vocabulary.
+ // Audience-role and directional checks below additionally prevent words from
+ // that assertion being reassigned to an incompatible reader consequence.
+ const checkFields=['title','alternative_title','proposed_opening','what_happened'];
+ for(const field of checkFields){
+  if(field==='alternative_title'&&t[field]===null)continue;
+  const text=fold(t[field]);
+  if(!text){issues.push(issue(field,'CARD_FIELD_REQUIRED'));continue;}
+  if(factualTerms(text).some(word=>!supported.has(word)))issues.push(issue(field,'CARD_ASSERTION_NOT_SUPPORTED'));
+  if(!conceptFacet(text,c.subject))issues.push(issue(field,'CARD_SUBJECT_NOT_BOUND_TO_CLAIM'));
+  const fieldTerms=conceptTerms(text);
+  if(fieldTerms.some(word=>groups.has(word))&&!conceptFacet(text,c.audience))issues.push(issue(field,'CARD_AUDIENCE_NOT_BOUND_TO_SOURCE'));
+  if(fieldTerms.some(word=>groups.has(word)&&!affected.has(word)))issues.push(issue(field,'CARD_AUDIENCE_NOT_BOUND_TO_SOURCE'));
+  if(effect.has('decrease')&&fieldTerms.includes('increase')||effect.has('increase')&&fieldTerms.includes('decrease'))issues.push(issue(field,'CARD_EFFECT_CONTRADICTS_SOURCE'));
+  for(const sentence of fieldSentences(text)){
+   const pendingDenial=t.impact_status!=='current'&&denial.test(sentence)&&!certainty.test(sentence);
+   if(negative.test(sentence)&&!pendingDenial)issues.push(issue(field,'CARD_POLARITY_CONTRADICTS_SOURCE'));
+   if(t.impact_status==='conditional'&&!pendingDenial){
+    const governed=conditionGoverns(sentence,t.impact_condition);
+    if(certainty.test(sentence)||!governed&&!uncertain.test(sentence)&&!pending.test(sentence))issues.push(issue(field,'CARD_CONDITION_NOT_GOVERNING'));
+    if(currentPromise.test(sentence)&&!governed)issues.push(issue(field,'CARD_PRESENT_ACCESS_NOT_SUPPORTED'));
+   }
+   if(t.impact_status==='scheduled'&&!pendingDenial&&currentPromise.test(sentence))issues.push(issue(field,'CARD_PRESENT_ACCESS_NOT_SUPPORTED'));
+  }
+ }
+ return issues;
+}
+
 export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
  const t=topic||{},allowed=sourceIndex(Array.isArray(sources)?sources:[]),issues=[];
  const c=t.reader_claim;
@@ -113,7 +207,7 @@ export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
  // about another measure are irrelevant; they neither qualify nor disqualify it.
  if(linkedUnits.some(u=>clean(u)!==clean(witness)&&containsFacet(u,c.subject)&&containsFacet(u,c.change)&&(noDecision.test(u)||negated.test(u)||t.impact_status==='current'&&pending.test(u)||t.impact_status!=='current'&&operative.test(u)&&!futureCue.test(u)&&!pending.test(u))))issues.push(issue('reader_claim.quote','CONFLICTING_CLAIM_EVIDENCE'));
  for(const field of ['title','proposed_opening','what_happened','reader_importance']){
-  if(!containsFacet(t[field],c.subject))issues.push(issue(field,'CARD_SUBJECT_NOT_BOUND_TO_CLAIM'));
+  if(!conceptFacet(t[field],c.subject))issues.push(issue(field,'CARD_SUBJECT_NOT_BOUND_TO_CLAIM'));
   if(['scheduled','conditional'].includes(t.impact_status)&&!futureCue.test(fold(t[field]))&&!pending.test(fold(t[field])))issues.push(issue(field,'CARD_TIMING_NOT_CONDITIONAL'));
  }
  if(!/\b(?:all|everyone|everybody)\b|(?:^|\s)(?:ολοι|ολες|ολα|οποιοσδηποτε)(?:\s|$)/u.test(fold(c.audience)))for(const field of ['title','proposed_opening','what_happened','reader_importance'])if(/\b(?:all|everyone|everybody)\b|(?:^|\s)(?:ολοι|ολες|ολα|οποιοσδηποτε)(?:\s|$)/u.test(fold(t[field])))issues.push(issue(field,'CARD_AUDIENCE_BROADENED'));
@@ -125,6 +219,8 @@ export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
   if(!governedConsequence(t))issues.push(issue('reader_importance','CONDITION_DOES_NOT_GOVERN_PROMISE'));
  }
  if(['scheduled','conditional'].includes(t.impact_status))for(const field of ['title','alternative_title','reader_importance','proposed_opening','what_happened','why_now'])if(promisedUnconditionally(t[field]))issues.push(issue(field,'CONTRADICTS_REQUIRED_CONDITION'));
+
+ issues.push(...cardFieldIssues(t,witness));
 
  return issues;
 }

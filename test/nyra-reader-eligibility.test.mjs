@@ -45,7 +45,7 @@ test('URLs, titles, model JSON and failed/incomplete tool results cannot fabrica
  assert.equal(readerSelectable(directImpact,bindReaderEvidence(long,plain)),false);
 });
 test('English conditional phrasing is checked as a governed consequence, including safe negative explanations',()=>{
- const t=boundCase({subject:'training applications',change:'free training',audience:'eligible people',status:'conditional',condition:'If approval is granted and applications open',id:'english-training'});t.proposed_opening='When will training applications open? This does not mean you can already apply.';
+ const t=boundCase({subject:'training applications',change:'free training',audience:'eligible people',status:'conditional',condition:'If approval is granted and applications open',id:'english-training'});t.proposed_opening='When could training applications open? This does not mean you can already apply.';
  const sources=[sourceFor(t)];assert.equal(readerSelectable(t,sources),true);
  t.reader_importance=t.impact_condition+', people can already apply regardless of approval.';assert.equal(readerSelectable(t,sources),false);
 });

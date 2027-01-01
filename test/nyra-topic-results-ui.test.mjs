@@ -12,7 +12,17 @@ import {readerProposals,readerTopics} from './fixtures/nyra-reader-preview.mjs';
 import {boundCase,sourceFor,parkingBorrowed,parkingMixedSource,openedTraining,generalClaimCases} from './fixtures/nyra-claim-cases.mjs';
 import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySources,eligibilityData} from './fixtures/nyra-eligibility-cases.mjs';
 import {assessProposals} from '../supabase/functions/nyra-api/lib/proposals.mjs';
+import {fieldFailures,fieldParaphrases} from './fixtures/nyra-card-field-cases.mjs';
 const require=createRequire(import.meta.url);
+test('a wrong title, opening or summary cannot be recommended or selected despite a correct reader sentence; supported paraphrases can',async()=>mounted(async({render})=>{
+ for(const {topic,sources}of fieldFailures){
+  const raw={...eligibilityData([topic],0),status:'complete',sources},before=JSON.stringify(raw);
+  await render({proposals:raw,gr:true,busy:false,onSelect:()=>assert.fail('Writing forbidden'),images:[]});
+  assert.equal(document.querySelectorAll('.nyra-topic-grid>article').length,0,topic.title);
+  assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);assert(!document.body.textContent.includes('Συντακτική πρόταση:'));assert.equal(JSON.stringify(raw),before);
+ }
+ for(const {topic,sources}of fieldParaphrases){await render({proposals:{...eligibilityData([topic],0),status:'complete',sources},gr:true,busy:false,onSelect:()=>assert.fail('No article step'),images:[]});assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,1);assert(document.body.textContent.includes('Συντακτική πρόταση:'));}
+}));
 test('claim-specific binding excludes audited cases under every saved-policy tag, with no recommendation/action or network request',async()=>mounted(async({render})=>{
  for(const [bad,sources]of [[parkingBorrowed,[parkingMixedSource]],[openedTraining,[sourceFor(conditionalImpact)]]])for(const policy of [undefined,'nyra-discovery-0.2','nyra-discovery-0.3']){
   const good=generalClaimCases[0],d={...eligibilityData([bad,good],0),status:'complete',discovery_policy:policy,sources:[...sources,sourceFor(good)]},before=JSON.stringify(d),selected=[];
@@ -102,11 +112,12 @@ for(const gr of [true,false]){
 }
 test('a conditional impact is displayed with its prerequisite before selection, without HTML execution',async()=>mounted(async({render})=>{
  const d={...structuredClone(readerProposals),topics:[structuredClone(readerTopics[2])],recommendation:null,status:'partial'};
- d.topics[0].proposed_opening='<img src=x onerror=alert(1)> '+d.topics[0].proposed_opening;
  await render({proposals:d,gr:false,busy:false,onSelect:()=>{},images:[]});
  assert(document.querySelector('[data-preview-field=reader-impact]').textContent.includes(d.topics[0].impact_condition));
  assert(document.body.textContent.includes('Future / conditional impact'));assert.equal(document.querySelectorAll('img').length,0);
- assert(document.querySelector('[data-preview-field=opening]').textContent.includes('<img src=x onerror=alert(1)>'));
+ d.topics[0].proposed_opening='<img src=x onerror=alert(1)> '+d.topics[0].proposed_opening;
+ await render({proposals:d,gr:false,busy:false,onSelect:()=>assert.fail('Unverified markup cannot select'),images:[]});
+ assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);assert.equal(document.querySelectorAll('img').length,0);
 }));
 test('opening, closing, and reopening a saved preview preserves cost/history and makes GET requests only',async()=>{
  const work={id:'synthetic-reader-work',title:'Saved reader-first shortlist',kind:'topics',model:'gpt-6.1-sol',budget:3,spent:.210926,seq:1,active_seq:null,auto_repairs:false,created_at:'2026-12-30T12:00:00Z',steps:[{seq:0,stage:'proposals',model:'gpt-6.1-sol',status:'complete',cost:.210926,usage:{input_tokens:100,output_tokens:100}}],state:{assignment:{language:'gr'},stage:'selection',proposals:structuredClone(readerProposals),drafts:[]}},before=JSON.stringify(work),requests=[];
@@ -241,10 +252,10 @@ for(const gr of [true,false]){
   const selected=[];
   for(const count of [1,2,3]){
    const d={...proposals(count,'complete',{topic_index:0,reason:'Supported editorial judgment'}),discovery_policy:'nyra-discovery-0.2'};
-   Object.assign(d.topics[0],{alternative_title:'A clear alternative',headline_rationale:'Reader consequence without exaggeration',why_significant:'A meaningful change',who_affected:'Workers affected by the rule'});
+   Object.assign(d.topics[0],{alternative_title:'Synthetic topic 0: what changes for eligible patients?',headline_rationale:'Reader consequence without exaggeration',why_significant:'A meaningful change',who_affected:'Workers affected by the rule'});
    await render({proposals:d,gr,busy:false,onSelect:i=>selected.push(i)});
    assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'complete');assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,count);assert.equal(selected.length,0);
-   assert(!document.body.textContent.includes(gr?'Λείπουν':'valid proposals are missing'));assert(document.body.textContent.includes(gr?'δεν συμπληρώνεται υποχρεωτικά τριάδα':'no quota to fill'));assert(document.body.textContent.includes('A clear alternative'));assert(document.body.textContent.includes('Reader consequence without exaggeration'));
+   assert(!document.body.textContent.includes(gr?'Λείπουν':'valid proposals are missing'));assert(document.body.textContent.includes(gr?'δεν συμπληρώνεται υποχρεωτικά τριάδα':'no quota to fill'));assert(document.body.textContent.includes(d.topics[0].alternative_title));assert(document.body.textContent.includes('Reader consequence without exaggeration'));
   }
   await act(async()=>document.querySelector('.nyra-topic-grid button').click());assert.deepEqual(selected,[0]);
  }));

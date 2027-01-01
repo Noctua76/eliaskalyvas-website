@@ -7,9 +7,9 @@ export const judged=t=>{
  const value={why_significant:'A consequential change to an actual public decision.',who_affected:'residents',headline_rationale:'States the event clearly and connects it to a reader consequence without exaggeration.',impact_status:'current',impact_condition:null,proposed_opening:'What does the policy change for residents?',alternative_title:null,ongoing_relevance:null,editorial_checks:Object.fromEntries(EDITORIAL_CHECKS.map(k=>[k,true])),...t};
  if(!custom){
   value.reader_claim=genericClaim(t.source_urls?.[0]);
-  if(value.title)value.title+=' — policy';
-  if(value.what_happened)value.what_happened+=' The policy provides access to services for residents today as it is now available.';
-  if(value.reader_importance)value.reader_importance+=' The policy provides residents access to services today.';
+  if(value.title){const n=Number((t.event_key||t.title).match(/(\d+)\D*$/)?.[1]||0)%3;value.title=['Policy: what changes for residents?','How does the policy affect access to services for residents?','Policy: residents get access to services today'][n];}
+  if(value.what_happened){const n=Number((t.event_key||t.title).match(/(\d+)\D*$/)?.[1]||0)%3;value.what_happened=[genericQuote+'.','Residents have access to services through the policy today.','The policy is now available for residents with access to services today.'][n];}
+  if(value.reader_importance)value.reader_importance='The policy provides residents access to services today.';
  }
  return value;
 };

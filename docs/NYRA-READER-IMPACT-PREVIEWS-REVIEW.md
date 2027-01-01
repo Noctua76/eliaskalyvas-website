@@ -58,6 +58,52 @@ the UI never synthesizes them. The server independently rechecks eligibility
 before any article row is created. Authentication, accounting, reservations,
 uncertain-cost handling and publication modules are unchanged.
 
+## Independent card-field correction — 1 January 2027
+
+Successor to source `15989e016e8c1d68ed7a3e674caacd2725eef310`.
+The parent did not independently verify each card field's practical effect and
+audience. A correct reader sentence and positive model flags could therefore
+cover an opposite headline, a substituted audience in the opening, or an
+unconditionally promised pending change in the summary.
+
+`nyra-reader-eligibility-0.3` adds separate checks for `title`, optional
+`alternative_title`, `proposed_opening` and `what_happened`. Each field is bound
+to the same actual source assertion, never another measure's observation.
+Direction-preserving GR/EN concept equivalences admit supported paraphrases and
+subject wording/order changes without requiring verbatim copied card text.
+Opposite effects, changed audience groups or lost audience qualifiers, negated
+consequences, unsupported fact/time words and incompatible present access fail
+closed with fixed field/code diagnostics. The real prerequisite or genuine
+uncertainty must govern EACH future assertion; a conditional sentence cannot
+cover an unconditional promise in the following sentence. Bare "will" is
+insufficient for a still-pending effect.
+
+The existing shared function already protects assessment, UI/recommendation
+and direct server selection before article insertion; this successor strengthens
+that function without a second checker, client-only bypass or model self-approval.
+The existing single Responses request receives corresponding editorial guidance.
+No API cycle, new search, retries, accounting change or historical-row rewrite
+is added. Saved records that fail the new checks remain read-only history.
+
+New multi-sector synthetic fixtures hold the original source and correct reader
+sentence fixed while mutating only title/opening/summary. Tests cover each failure
+with the bad item recommended, UI exclusion, direct server rejection before any
+article row, and positive GR/EN paraphrases. Positive server controls create only
+local synthetic research-stage rows with no draft or provider step. Some older
+generic test cards appended unrelated invented statements to a correct source
+sentence; these fixtures now express only the SAME existing source facts, using
+different valid formulations. Their source observations were not expanded to
+justify invented text. The XSS test also confirms ungrounded markup cannot make
+a card selectable, while retaining the safe normal-card display check.
+
+Limits: this is a conservative claim-local vocabulary/polarity/modality protocol,
+not universal natural-language entailment. Its explicit paraphrase equivalents
+are bounded; unfamiliar otherwise-valid wording may remain unselectable. Complex
+scope, reference and synonym interpretation still require independent editorial
+review. Passing synthetic checks does not claim live editorial acceptance.
+The new tested commit, actual local/CI results and evidence are recorded in the PR
+Conversation. The earlier dated sections and counts below remain historical.
+
 ## General claim-binding correction — 31 December 2026
 
 The second audit findings were reproduced at `0936dd9f3a7b78f2d1f22dd78edc6d60b917dfa2`:

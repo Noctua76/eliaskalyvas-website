@@ -45,7 +45,7 @@ test('headline gate excludes assessed vague, misleading, unsupported or clickbai
  const d=data(1);d.topics[0].alternative_title='Unsupported alternative';d.topics[0].editorial_checks.headline_supported=false;assert.equal(assess(d).status,'failed');
 });
 test('different supported journalistic headline forms are accepted without a question/template rule',()=>{
- const d=data();d.topics[0].alternative_title='Employers face a new duty when using AI';
+ const d=data();d.topics[0].alternative_title='Policy: how does access to services change for residents?' ;
  assert(schemaValid(d));const r=assess(d);assert.equal(r.status,'complete');assert.equal(r.topics.length,3);assert.equal(r.topics[1].title,d.topics[1].title);
 });
 test('one, two or three worthwhile proposals complete successfully, without padding a quota',()=>{
