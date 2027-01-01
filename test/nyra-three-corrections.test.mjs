@@ -27,8 +27,9 @@ before(async()=>{
 });
 after(async()=>{await rm(dir,{recursive:true,force:true});});
 async function preview(proposals,eligible){
- const dom=new JSDOM('<div id="root"></div>'),old={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,IS_REACT_ACT_ENVIRONMENT:globalThis.IS_REACT_ACT_ENVIRONMENT};let root;
+ const dom=new JSDOM('<div id="root"></div>'),clock=Date.now,old={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch,IS_REACT_ACT_ENVIRONMENT:globalThis.IS_REACT_ACT_ENVIRONMENT};let root;
  try{
+  Date.now=()=>now; // Same synthetic instant as assessment/server, not CI wall time.
   Object.assign(globalThis,{window:dom.window,document:dom.window.document,IS_REACT_ACT_ENVIRONMENT:true,fetch:async()=>assert.fail('Network forbidden')});
   root=(await import('react-dom/client')).createRoot(document.getElementById('root'));
   await act(async()=>root.render(React.createElement(Results,{proposals,gr:true,busy:false,images:[],onSelect:()=>assert.fail('Writing forbidden')})));
@@ -36,7 +37,7 @@ async function preview(proposals,eligible){
   assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,eligible?1:0);
   assert.equal(document.body.textContent.includes('Συντακτική πρόταση:'),eligible);
   if(eligible)for(const field of ['reader-impact','editorial-relevance','opening','event'])assert(document.querySelector(`[data-preview-field=${field}]`));
- }finally{if(root)await act(async()=>root.unmount());Object.assign(globalThis,old);dom.window.close();}
+ }finally{if(root)await act(async()=>root.unmount());Date.now=clock;Object.assign(globalThis,old);dom.window.close();}
 }
 async function directSelectionIsBlocked(topic,sources){
  const f=await fixture();let providerCalls=0;
