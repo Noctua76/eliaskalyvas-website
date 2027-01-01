@@ -33,9 +33,21 @@ test('Scoped retirement revokes all policy registrations, including lost acknowl
 });
 
 
-test('Retired public plan denies before any DNS/HTTP or GitHub token acquisition',async()=>{
+test('Unconfigured execution denies before any DNS/HTTP or GitHub token acquisition',async()=>{
  const plan=JSON.parse(await readFile(new URL('../ops/protected-delivery/live-acceptance-plan.json',import.meta.url)));let requests=0;
- await assert.rejects(probeIdentity({privilege:'build',plan,fetcher:async()=>{requests++;}}));assert.equal(requests,0);
+ // A unit fixture must not inherit the hosting workflow's dispatch identity.
+ await assert.rejects(probeIdentity({privilege:'build',plan,env:{},fetcher:async()=>{requests++;}}),/ACCEPTANCE_DENIED/);assert.equal(requests,0);
+});
+test('Public-plan denial and readiness boundary are deterministic across synthetic workflow contexts',async()=>{
+ const plan=JSON.parse(await readFile(new URL('../ops/protected-delivery/live-acceptance-plan.json',import.meta.url)));
+ const identity={GITHUB_REPOSITORY:'Noctua76/eliaskalyvas-website',GITHUB_REPOSITORY_ID:'1389733212',GITHUB_REPOSITORY_OWNER_ID:'217035723',GITHUB_REF:'refs/heads/main',GITHUB_REF_PROTECTED:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_RUN_ID:'123456789',GITHUB_RUN_ATTEMPT:'1'};
+ for(const event of ['pull_request','push','workflow_dispatch']){
+  const env={...identity,GITHUB_EVENT_NAME:event};let requests=0;
+  const fetcher=async()=>{requests++;throw Error('SYNTHETIC_READINESS_BOUNDARY');};
+  await assert.rejects(probeIdentity({privilege:'build',plan:{...plan,approved:false},env,fetcher}),/ACCEPTANCE_DENIED/);assert.equal(requests,0);
+  await assert.rejects(probeIdentity({privilege:'build',plan,env,fetcher}),event==='workflow_dispatch'?/SYNTHETIC_READINESS_BOUNDARY/:/ACCEPTANCE_DENIED/);
+  assert.equal(requests,event==='workflow_dispatch'?1:0);
+ }
 });
 test('Cleanup propagates Docker read/removal errors and verifies fixed-name absence after removal',()=>{
  assert.throws(()=>scopedFRA1Cleanup(()=>{throw Error('daemon unavailable')}),/daemon unavailable/);
