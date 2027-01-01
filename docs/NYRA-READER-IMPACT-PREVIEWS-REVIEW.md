@@ -58,6 +58,59 @@ the UI never synthesizes them. The server independently rechecks eligibility
 before any article row is created. Authentication, accounting, reservations,
 uncertain-cost handling and publication modules are unchanged.
 
+## Numeric relations, conditional dates and the full visible summary — 1 January 2027
+
+Successor to source `ff7d978e592399262ec0f78d78dfd7021e0ab65e`.
+`nyra-reader-eligibility-0.4` additionally validates quantities as source-local
+relations: metric (including qualifiers such as electricity/water bill), exact
+value, unit/currency, delta versus level/baseline, direction, rate denominator,
+comparison basis and exact/approximate/minimum/maximum operator. It does not
+accept a number just because its digits occur elsewhere in the source. Bare
+numeric consequences cannot silently lose their unit; bound entity/version
+labels and ISO dates remain separate from quantities.
+
+The shared `claim-quantities.mjs` parser retains meaningful numeric notation.
+Supported decimal comma/trailing-zero forms and currency/rate spelling variants
+can match without arithmetic or guessed unit conversions. Percentage points
+are distinct from percent, currencies and physical units remain distinct, and
+starting/ending amounts cannot swap roles. Different measures cannot exchange
+their quantities, including measures sharing the same base noun but different
+qualifiers. Missing/ambiguous metric, unit or numeric format fails closed.
+Quote matching retains meaningful percent/currency/sign/decimal notation rather
+than using punctuation-stripped equality; decimal points no longer split an
+assertion into unrelated sentences.
+
+A source date subject to approval/another prerequisite cannot be relabelled
+`scheduled`. Where a conditional ISO date appears in a card sentence, its actual
+prerequisite must govern that sentence; generic "could" is insufficient. A
+source-backed definite future start date remains eligible as scheduled.
+
+`why_now` now passes the same fact, direction, audience, numeric, date and
+prerequisite checks as the other visible summary fields. Every sentence is
+checked. It need not mechanically repeat the subject label, and a purely
+editorial rationale can remain neutral, but such wording cannot exempt a number,
+date, affected group or concrete promise from validation. A contradiction only
+in Why now, or in a later sentence, excludes the whole card. The same guard runs
+in assessment, UI/recommendation and the server before article insertion for
+all stored versions. No historical data is rewritten.
+
+Synthetic tests reuse source observations and cover multiple numbers/metrics,
+currency and physical-unit substitution, rate/basis changes, baseline reversal,
+percentage points, decimal forms, conditional/definite dates and Why-now-only
+contradictions. They verify UI exclusion and direct server rejection, plus
+positive paraphrases, without a real provider call or drafting. The isolated
+Edge packaging list and closure regression include the new pure shared module.
+Source provenance, authorization, accounting and no-paid-retry boundaries remain.
+
+Limits: this is a bounded conservative relation parser, not universal natural
+language entailment. Unfamiliar units/metric wording, ambiguous separators or
+complex clause scope may remain unselectable. It neither calculates missing
+numbers nor converts units/currencies or invents absent source facts. Source
+snippets remain snippets, not complete page captures. Independent editorial
+re-review is required; no live editorial acceptance is claimed. Final results
+and the new exact commit are recorded in the PR Conversation. Earlier dated
+sections/counts below remain historical.
+
 ## Independent card-field correction — 1 January 2027
 
 Successor to source `15989e016e8c1d68ed7a3e674caacd2725eef310`.

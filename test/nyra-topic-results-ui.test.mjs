@@ -13,7 +13,17 @@ import {boundCase,sourceFor,parkingBorrowed,parkingMixedSource,openedTraining,ge
 import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySources,eligibilityData} from './fixtures/nyra-eligibility-cases.mjs';
 import {assessProposals} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import {fieldFailures,fieldParaphrases} from './fixtures/nyra-card-field-cases.mjs';
+import {quantifiedFailures,quantifiedParaphrases} from './fixtures/nyra-quantified-cases.mjs';
 const require=createRequire(import.meta.url);
+test('numeric/date/why-now contradictions cannot be recommended or selected; grounded paraphrases retain preview actions',async()=>mounted(async({render})=>{
+ for(const {topic,sources}of quantifiedFailures){
+  const raw={...eligibilityData([topic],0),status:'complete',sources},before=JSON.stringify(raw);
+  await render({proposals:raw,gr:true,busy:false,onSelect:()=>assert.fail('Writing forbidden'),images:[]});
+  assert.equal(document.querySelectorAll('.nyra-topic-grid>article').length,0,topic.title);assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);
+  assert(!document.body.textContent.includes('Συντακτική πρόταση:'));assert.equal(JSON.stringify(raw),before);
+ }
+ for(const {topic,sources}of quantifiedParaphrases){await render({proposals:{...eligibilityData([topic],0),status:'complete',sources},gr:true,busy:false,onSelect:()=>assert.fail('No article step'),images:[]});assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,1,topic.title);assert(document.body.textContent.includes('Συντακτική πρόταση:'));}
+}));
 test('a wrong title, opening or summary cannot be recommended or selected despite a correct reader sentence; supported paraphrases can',async()=>mounted(async({render})=>{
  for(const {topic,sources}of fieldFailures){
   const raw={...eligibilityData([topic],0),status:'complete',sources},before=JSON.stringify(raw);

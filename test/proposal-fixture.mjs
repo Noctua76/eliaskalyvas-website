@@ -10,6 +10,7 @@ export const judged=t=>{
   if(value.title){const n=Number((t.event_key||t.title).match(/(\d+)\D*$/)?.[1]||0)%3;value.title=['Policy: what changes for residents?','How does the policy affect access to services for residents?','Policy: residents get access to services today'][n];}
   if(value.what_happened){const n=Number((t.event_key||t.title).match(/(\d+)\D*$/)?.[1]||0)%3;value.what_happened=[genericQuote+'.','Residents have access to services through the policy today.','The policy is now available for residents with access to services today.'][n];}
   if(value.reader_importance)value.reader_importance='The policy provides residents access to services today.';
+  if(value.why_now)value.why_now='The policy provides residents access to services today.';
  }
  return value;
 };
