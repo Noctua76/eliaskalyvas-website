@@ -53,3 +53,8 @@ quantifiedFailures.push({name:'approval-date-mislabeled-scheduled',field:'impact
 export const quantifiedParaphrases=[greekPercentageTopic,percentageTopic,qualifiedMetricTopic,currencyTopic,rateTopic,basisTopic,levelTopic,approvedDateTopic,definiteDateTopic].map(topic=>({topic:structuredClone(topic),sources:[sourceFor(topic)]}));
 const decimal=structuredClone(decimalTopic);decimal.title='Electricity rebate: bills lower by 10,50% for eligible households';quantifiedParaphrases.push({topic:decimal,sources:[sourceFor(decimalTopic)]});
 const monthly=structuredClone(rateTopic);monthly.title='Clinic subsidy: fees lower by 30 EUR monthly for eligible patients';quantifiedParaphrases.push({topic:monthly,sources:[sourceFor(rateTopic)]});
+
+const linkedPending=sourceFor(definiteDateTopic);linkedPending.reader_evidence[0].text+=' The school meal subsidy with reduced meal costs requires approval.';
+quantifiedFailures.push({name:'same-change-approval-in-another-source-sentence',field:'reader_claim.quote',topic:structuredClone(definiteDateTopic),sources:[linkedPending]});
+const unrelatedPending=sourceFor(definiteDateTopic);unrelatedPending.reader_evidence[0].text+=' The parking charge requires approval.';
+quantifiedParaphrases.push({topic:structuredClone(definiteDateTopic),sources:[unrelatedPending]});

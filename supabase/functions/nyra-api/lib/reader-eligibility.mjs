@@ -29,6 +29,7 @@ export function bindReaderEvidence(response,sources){
 // stays unselectable; a model's positive self-assessment cannot override this.
 const noDecision=/\b(?:no decision|discussion only|no practical (?:effect|impact)|no documented (?:effect|impact))\b|(?:χωρις (?:να ληφθει |να λαβει )?αποφαση|δεν (?:εληφθη|ληφθηκε|ληφθει) αποφαση|μονο συζητηση|δεν αποφασισ|χωρις (?:πρακτικ|τεκμηριωμεν).*?(?:επιπτωσ|συνεπει)|ουτε τεκμηριωθηκε συνεπεια)/u;
 const pending=/\b(?:pending approval|requires? approval|subject to approval|not yet approved|applications? (?:are |is )?not (?:yet )?open)\b|(?:χρειαζεται πρωτα εγκριση|χρειαζεται εγκριση|εκκρεμει.*εγκριση|δεν εχει ακομη εγκριθει|αιτησεις δεν ειναι (?:ακομη )?διαθεσιμες|δεν εχουν ανοιξει οι αιτησεις)/u;
+const sourceConditional=text=>pending.test(text)||/\b(?:if|provided|might|could|may|tentative|proposed)\b|(?:^|\s)(?:αν|εφοσον|ενδεχεται|υπο εγκριση)(?:\s|$)/u.test(text);
 const operative=/\b(?:took effect|in force|now available|is available|are available|is collecting|collects|can challenge|enacted|entered into effect)\b|(?:τεθηκε σε ισχυ|τεθηκαν σε ισχυ|ισχυει (?:ηδη|απο)|εφαρμοζεται ηδη|ειναι (?:ηδη )?διαθεσιμ|πληρωνουν λιγοτερα|συλλεγει στοιχεια|δικαιουνται ηδη)/u;
 const tentative=/\b(?:discuss|debate|consider|propos|might|could|if approved)\w*\b|(?:συζητ|εξεταζ|προτειν|προταθηκε|αν εγκριθει|θα μπορουσ)/u;
 const negated=/\b(?:not|never|cannot|no longer|does not mean)\b|(?:δεν |μην |ουτε |χωρις )/u;
@@ -203,7 +204,7 @@ export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
  if(!witness)return [...issues,issue('reader_claim.quote','CLAIM_NOT_IN_SINGLE_EVIDENCE_UNIT')];
  for(const field of ['subject','change','audience','when'])if(!containsFacet(witness,c[field]))issues.push(issue('reader_claim.'+field,'FACET_NOT_IN_CLAIM_EVIDENCE'));
  if(issues.length)return issues;
- if(t.impact_status==='scheduled'&&(pending.test(witness)||/\b(?:if|provided|might|could|may|tentative|proposed)\b|(?:^|\s)(?:αν|εφοσον|ενδεχεται|υπο εγκριση)(?:\s|$)/u.test(witness)))issues.push(issue('impact_status','SCHEDULED_DATE_STILL_CONDITIONAL'));
+ if(t.impact_status==='scheduled'&&sourceConditional(witness))issues.push(issue('impact_status','SCHEDULED_DATE_STILL_CONDITIONAL'));
  for(const field of ['change','audience'])issues.push(...quantitativeIssues(c[field],witness,c).map(code=>issue('reader_claim.'+field,code)));
  issues.push(...quantitativeIssues(t.reader_importance,witness,c).map(code=>issue('reader_importance',code)));
  if(noDecision.test(witness))issues.push(issue('reader_claim.quote','NO_DOCUMENTED_PRACTICAL_CHANGE'));
@@ -216,7 +217,7 @@ export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
  else if(!futureCue.test(witness)&&!pending.test(witness))issues.push(issue('reader_claim.quote','CONDITIONAL_EFFECT_NOT_ESTABLISHED'));
  // A conflicting assertion about this SAME change cannot be ignored. Assertions
  // about another measure are irrelevant; they neither qualify nor disqualify it.
- if(linkedUnits.some(u=>clean(u)!==clean(witness)&&containsFacet(u,c.subject)&&containsFacet(u,c.change)&&(noDecision.test(u)||negated.test(u)||t.impact_status==='current'&&pending.test(u)||t.impact_status!=='current'&&operative.test(u)&&!futureCue.test(u)&&!pending.test(u))))issues.push(issue('reader_claim.quote','CONFLICTING_CLAIM_EVIDENCE'));
+ if(linkedUnits.some(u=>clean(u)!==clean(witness)&&containsFacet(u,c.subject)&&containsFacet(u,c.change)&&(noDecision.test(u)||negated.test(u)||t.impact_status==='current'&&pending.test(u)||t.impact_status==='scheduled'&&sourceConditional(u)||t.impact_status!=='current'&&operative.test(u)&&!futureCue.test(u)&&!pending.test(u))))issues.push(issue('reader_claim.quote','CONFLICTING_CLAIM_EVIDENCE'));
  for(const field of ['title','proposed_opening','what_happened','why_now','reader_importance']){
   if(field!=='why_now'&&!conceptFacet(t[field],c.subject))issues.push(issue(field,'CARD_SUBJECT_NOT_BOUND_TO_CLAIM'));
   if(['scheduled','conditional'].includes(t.impact_status)&&!futureCue.test(fold(t[field]))&&!pending.test(fold(t[field]))&&!(field==='why_now'&&factualTerms(t[field]).length===0))issues.push(issue(field,'CARD_TIMING_NOT_CONDITIONAL'));

@@ -81,7 +81,9 @@ than using punctuation-stripped equality; decimal points no longer split an
 assertion into unrelated sentences.
 
 A source date subject to approval/another prerequisite cannot be relabelled
-`scheduled`. Where a conditional ISO date appears in a card sentence, its actual
+`scheduled`. A linked assertion about the SAME subject/change also vetoes a
+scheduled label when it states the prerequisite in another sentence; an
+unrelated measure's approval cannot donate or remove the primary date status. Where a conditional ISO date appears in a card sentence, its actual
 prerequisite must govern that sentence; generic "could" is insufficient. A
 source-backed definite future start date remains eligible as scheduled.
 
