@@ -1,7 +1,7 @@
 import {sourceIndex,sourceURLKey} from './source-url.mjs';
 import {quantitativeIssues,maskQuantities} from './claim-quantities.mjs';
 
-export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.5';
+export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.6';
 const fold=s=>(typeof s==='string'?s:'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/gu,' ').trim();
 const issue=(field,code)=>({field,code});
 
@@ -145,6 +145,48 @@ function conditionGoverns(sentence,condition){
  // necessary condition; merely mentioning approval or "before approval" fails.
  return /^(?:if |provided |αν |εφοσον )/u.test(s)||/\b(?:only if|subject to|provided that)\b|(?:μονο αν|μονο μετα|υπο την προϋποθεση|εφοσον )/u.test(s);
 }
+// A place mentioned for editorial interest is not a claim of legal application.
+// Territorial application, including in the visible rationale, needs an actual
+// source assertion about this same change/audience/timing in that jurisdiction.
+const jurisdictions=[['GR','(?:greece|ελλαδ(?:α|ας))'],['UK','(?:united kingdom|uk|britain|ηνωμενο βασιλειο|βρετανια)']];
+const territorialVerb=/\b(?:applies?|applied|in force|effective|enforced|is available|are available)\b|(?:ισχυει|ισχυουν|εφαρμοζεται|εφαρμοζονται|τεθηκε σε ισχυ|εχει εφαρμογη)/gu;
+function territorialClaims(value){
+ const claims=new Set();
+ for(const sentence of fieldSentences(value))for(const verb of sentence.matchAll(territorialVerb)){
+  const before=sentence.slice(0,verb.index);
+  if(/(?:\b(?:not|never|cannot)|(?:^|\s)(?:δεν|μην|ουτε))\s*(?:(?:yet|already|necessarily|automatically|ηδη|ακομη|αυτοματως)\s*)?$/u.test(before))continue;
+  const tail=sentence.slice(verb.index+verb[0].length);
+  for(const [key,place]of jurisdictions){
+   // The location must govern this predicate, not just occur later in a
+   // sentence about the UK which happens to mention Greek reader interest.
+   const suffix=new RegExp('^(?:\\s+(?:already|now|currently|today|also|equally|ηδη|σημερα|και)){0,4}\\s+(?:in|across|throughout|στην|στη|στο|σε)\\s+(?:the\\s+)?'+place+'(?![\\p{L}])','u');
+   const prefix=new RegExp('^\\s*(?:(?:in|across|throughout|στην|στη|στο|σε)\\s+(?:the\\s+)?'+place+'(?![\\p{L}])|'+place+'\\s*:)','u');
+   if(suffix.test(tail)||prefix.test(before))claims.add(key);
+  }
+ }
+ return claims;
+}
+function jurisdictionIssues(text,units,t){
+ return [...territorialClaims(text)].filter(key=>!units.some(u=>territorialClaims(u).has(key)&&['subject','change','audience','when'].every(k=>containsFacet(u,t.reader_claim[k]))&&!negated.test(u)&&!noDecision.test(u)&&(t.impact_status!=='current'||!sourceConditional(u)))).map(()=> 'CARD_JURISDICTION_NOT_BOUND_TO_SOURCE');
+}
+// Bind an ISO date to its clause's event, not merely a date appearing somewhere
+// in the witness. Unknown roles in a multi-date claim fail closed.
+function datedEvents(value){
+ const text=fold(value),entries=[];
+ const clauses=text.split(/,(?!\d)|[;!?\n]|(?<!\d)\.|\.(?!\d)|\s+(?:and|but|whereas|και|αλλα|ενω)\s+/u);
+ for(const clause of clauses){
+  const ds=clause.match(/\b\d{4}-\d{2}-\d{2}\b/gu)||[];
+  const applications=/\b(?:applications?|apply)\b|αιτησ/u.test(clause),opening=/\b(?:open\w*|apply|submit|available)\b|(?:ανοι|υποβα|διαθεσιμ)/u.test(clause),closing=/\b(?:clos\w*|deadline)\b|(?:προθεσμ|κλειν|ληγουν)/u.test(clause);
+  const benefit=/\b(?:benefit|subsidy|payment|service|programme|program)\b|(?:παροχ|επιδοτησ|καταβολ|υπηρεσι|προγραμμα)/u.test(clause),start=/\b(?:start\w*|begin\w*|available|have|has|get|receive|in force|takes? effect)\b|(?:εναρξ|ξεκιν|διαθεσιμ|ισχυ|λαβουν|παρεχ)/u.test(clause);
+  const event=applications&&(opening||closing)?closing?'applications_close':'applications_open':benefit&&start?'effect_start':null;
+  for(const date of ds)entries.push({date,event:ds.length>1?null:event});
+ }
+ return entries;
+}
+function dateEventIssues(text,witness){
+ const source=datedEvents(witness),multi=new Set(source.map(r=>r.date)).size>1;
+ return datedEvents(text).filter(r=>!source.some(s=>s.date===r.date&&(r.event&&s.event?r.event===s.event:!multi))).map(()=> 'CARD_DATE_EVENT_NOT_BOUND_TO_SOURCE');
+}
 function cardFieldIssues(t,witness){
  const c=t.reader_claim,issues=[];
  const supported=new Set(factualTerms([c.subject,c.change,c.audience,c.when,t.impact_condition||'',witness].join(' ')));
@@ -235,6 +277,13 @@ export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
   if(!governedConsequence(t))issues.push(issue('reader_importance','CONDITION_DOES_NOT_GOVERN_PROMISE'));
  }
  if(['scheduled','conditional'].includes(t.impact_status))for(const field of ['title','alternative_title','reader_importance','proposed_opening','what_happened','why_now'])if(promisedUnconditionally(t[field]))issues.push(issue(field,'CONTRADICTS_REQUIRED_CONDITION'));
+
+ // Include the newly visible rationale in these factual relationship checks.
+ for(const field of ['title','alternative_title','proposed_opening','what_happened','why_now','reader_importance','why_significant']){
+  issues.push(...jurisdictionIssues(t[field],linkedUnits,t).map(code=>issue(field,code)));
+  issues.push(...dateEventIssues(t[field],witness).map(code=>issue(field,code)));
+  if(field==='why_significant')issues.push(...quantitativeIssues(t[field],witness,c).map(code=>issue(field,code)));
+ }
 
  issues.push(...cardFieldIssues(t,witness));
 

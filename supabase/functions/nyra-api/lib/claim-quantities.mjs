@@ -36,6 +36,7 @@ const metricGroups=[
  ['fee','fee fees charge charges χρεωση χρεωσεις χρεωσεων τελος τελη'],
  ['price','price prices fare fares ticket tickets τιμη τιμες τιμης εισιτηριο εισιτηριου εισιτηρια'],
  ['rebate','rebate rebates refund refunds επιστροφη επιστροφες'],
+ ['discount','discount discounts εκπτωση εκπτωσης εκπτωσεις εκπτωσεων'],
  ['subsidy','subsidy subsidies επιδοτηση επιδοτησεις επιδοτησης'],
  ['salary','salary salaries wage wages μισθος μισθου μισθοι'],
  ['pension','pension pensions συνταξη συνταξης συνταξεις'],
@@ -64,8 +65,14 @@ function rateBasis(scope){
  if(!m)return '';
  return m[1].replace(/μηνα|μηνες/u,'month').replace(/ετος|χρονο/u,'year').replace(/ημερα/u,'day').replace(/εβδομαδα/u,'week').replace(/s$/u,'');
 }
-function relations(value,{change,subject},isSource){
+// Recipient roles are part of the numeric relation, not a document-wide bag of
+// audiences. An ambiguous local recipient cannot borrow the claim's audience.
+const recipientGroups=[['household','household households νοικοκυριο νοικοκυρια νοικοκυριων'],['business','business businesses company companies firm firms επιχειρηση επιχειρησεις επιχειρησεων εταιρεια εταιρειες εταιρειων'],['patient','patient patients ασθενης ασθενεις ασθενων'],['resident','resident residents κατοικος κατοικοι κατοικους κατοικων'],['worker','worker workers employee employees staff εργαζομενος εργαζομενοι εργαζομενους εργαζομενων'],['pupil','pupil pupils μαθητης μαθητες μαθητων'],['student','student students φοιτητης φοιτητες φοιτητων'],['user','user users χρηστης χρηστες χρηστων'],['passenger','passenger passengers επιβατης επιβατες επιβατων'],['retiree','retiree retirees pensioner pensioners συνταξιουχος συνταξιουχοι συνταξιουχους'],['unemployed','unemployed jobless ανεργος ανεργοι ανεργους']];
+const recipientMap=new Map(recipientGroups.flatMap(([key,names])=>names.split(' ').map(n=>[n,key])));
+const recipients=text=>[...new Set(words(fold(text)).map(w=>recipientMap.get(w.word)).filter(Boolean))];
+function relations(value,{change,subject,audience},isSource){
  const {text,out}=literals(value),main=[...new Set(metrics(change).map(m=>m.key))],subjectMetrics=new Set(metrics(subject).map(m=>m.key)),primary=main.length===1?main[0]:main.length===0&&subjectMetrics.size===1?[...subjectMetrics][0]:null;
+ const allRecipients=recipients(text),claimRecipients=recipients(audience),fallbackRecipient=isSource?(allRecipients.length===1?allRecipients[0]:null):(claimRecipients.length===1?claimRecipients[0]:null);
  const boundaries=[0,...[...text.matchAll(/(?<!\d)[.;!?]|[.;!?](?!\d)|,(?!\d)(?!\s*(?:compared to|relative to|versus|against|σε σχεση με|εναντι))|\n|\s+(?:plus|with|including|and|but|whereas|και|με|συν|ενω)\s+/gu)].flatMap(m=>[m.index,m.index+m[0].length]),text.length].sort((a,b)=>a-b);
  return out.map((q,index)=>{
   const left=Math.max(...boundaries.filter(p=>p<=q.start)),right=Math.min(...boundaries.filter(p=>p>=q.end)),scope=text.slice(left,right),local=q.start-left;
@@ -78,7 +85,8 @@ function relations(value,{change,subject},isSource){
   const kind=/(?:\bby\b|κατα)\s*$/u.test(before)?'delta':/(?:\bfrom\b|απο)(?:[^\d]*)$/u.test(before)?'baseline':/(?:\bto\b|σε)\s*$/u.test(before)?'level':direction!=='level'?'delta':'level';
   const operator=/\b(?:up to|at most)\s*$|(?:εως|μεχρι)\s*$/u.test(before)?'maximum':/\b(?:at least)\s*$|τουλαχιστον\s*$/u.test(before)?'minimum':/\b(?:less than|below)\s*$|λιγοτερο απο\s*$/u.test(before)?'below':/\b(?:more than|above)\s*$|περισσοτερο απο\s*$/u.test(before)?'above':/\b(?:about|around|approximately)\s*$|περιπου\s*$/u.test(before)?'approximate':'exact';
   const tail=text.slice(q.end,right),basis=tail.match(/(?:\b(?:compared to|relative to|versus|against|from|on|of)\b|σε σχεση με|σε συγκριση με|εναντι|απο|επι)\s+(.+)/u);
-  return {...q,metric,direction,kind,operator,rate:rateBasis(scope),basis:basis&&!/^(?:today|now|σημερα|τωρα|\d{4}-\d{2}-\d{2})(?:\s|$)/u.test(basis[1])?basisWords(basis[1].split(/\s+(?:for|today|now|για|σημερα|τωρα)\b/u)[0]):''};
+  const localRecipients=recipients(scope),recipient=localRecipients.length===1?localRecipients[0]:localRecipients.length>1?'?':/\bfor\b|(?:^|\s)για\s/u.test(scope)?'?':fallbackRecipient;
+  return {...q,metric,recipient,direction,kind,operator,rate:rateBasis(scope),basis:basis&&!/^(?:today|now|σημερα|τωρα|\d{4}-\d{2}-\d{2})(?:\s|$)/u.test(basis[1])?basisWords(basis[1].split(/\s+(?:for|today|now|για|σημερα|τωρα)\b/u)[0]):''};
  });
 }
 export function quantitativeIssues(text,witness,claim){
@@ -97,8 +105,8 @@ export function quantitativeIssues(text,witness,claim){
   if(metrics(near).length||down.test(near)||up.test(near))issues.push('QUANTITY_UNIT_REQUIRED');
  }
  for(const q of shown){
-  if(q.bad||!q.metric){issues.push('QUANTITY_RELATION_AMBIGUOUS');continue;}
-  const matches=source.filter(s=>!s.bad&&s.metric===q.metric&&s.value===q.value&&s.unit===q.unit&&s.kind===q.kind&&s.direction===q.direction&&s.operator===q.operator&&s.rate===q.rate&&s.basis===q.basis);
+  if(q.bad||!q.metric||q.recipient==='?'){issues.push('QUANTITY_RELATION_AMBIGUOUS');continue;}
+  const matches=source.filter(s=>!s.bad&&s.recipient!=='?'&&s.recipient===q.recipient&&s.metric===q.metric&&s.value===q.value&&s.unit===q.unit&&s.kind===q.kind&&s.direction===q.direction&&s.operator===q.operator&&s.rate===q.rate&&s.basis===q.basis);
   if(!matches.length)issues.push('QUANTITY_NOT_BOUND_TO_SOURCE_RELATION');
  }
  return [...new Set(issues)];
