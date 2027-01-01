@@ -3,6 +3,12 @@
 .nyra-topic-image{margin:1rem 0}
 .nyra-topic-image img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#090f15;border-radius:4px}
 .nyra-topic-image figcaption{font-size:.85rem;margin-top:.4rem}
+.nyra-topic-preview>summary{color:#d8b67e}
+.nyra-topic-preview>section{border-top:1px solid #354554;padding-top:.7rem;margin-top:1rem}
+.nyra-topic-preview h4{font-size:1rem;margin:.25rem 0 .6rem;color:#f0e2cc}
+.nyra-topic-preview>section p{margin-block:.6rem}
+.nyra-topic-preview [data-preview-field=opening]>p{border-left:2px solid #8f7043;padding-left:.8rem}
+.nyra-topic-reasoning{font-size:.9rem}
 .nyra-presentation{border-top:1px solid #354554;margin-top:2rem;padding-top:1rem}.nyra-presentation input:not([type=checkbox]){box-sizing:border-box;width:100%;font:inherit;padding:.75rem;border:1px solid #547086;background:#101b26;color:#e7edf4}.nyra-chips{display:flex;flex-wrap:wrap;gap:.4rem}.nyra-chips button{font-size:.8rem;padding:.4rem .65rem}.nyra-share-preview{padding:1.2rem;border:1px solid #547086;border-radius:4px;overflow-wrap:anywhere}.nyra-share-preview h4{margin:.7rem 0}.nyra-share-preview p{line-height:1.6}
 .nyra-cover-preview{
   display:block;

@@ -3,6 +3,7 @@ import { createNyraHandler, assignmentPayload, seal, unseal, safeUrl, validateAr
 import { PROMPT_VERSION } from './instructions.mjs';
 import { MODELS, PRICE_DATE, usageCost, stageEstimate } from './costs.mjs';
 import { proposeTopics, ProposalValidationError, DISCOVERY_POLICY } from './proposals.mjs';
+import {readerSelectable} from './reader-eligibility.mjs';
 import { emptyPresentation, validatePresentation, presentationStatus, presentationRightsTransition, TOPIC_LABELS, HASHTAG_LABELS } from './presentation.mjs';
 import { commonsFile, initialCommonsCitations, resolveTopicPreviewImages, restoreCommonsImages } from './image-search.mjs';
 const fail = code => { throw new Error(code); };
@@ -119,6 +120,7 @@ export function createWorkspaceHandler({ db,env,fetcher=fetch,sourceFetcher=fetc
           const p=await getWork(b.selected_from,owner),index=b.selected_index;
           if(p.kind!=='topics'||!Number.isInteger(index)||!p.state.proposals?.topics[index])fail('INVALID_SELECTION');
           const t=p.state.proposals.topics[index];
+          if(!readerSelectable(t,p.state.proposals.sources,{now:now()}))fail('INVALID_SELECTION');
           assignment=assignmentPayload({topic:t.title,direction:[t.central_question,t.provisional_thesis,t.original_angle,t.counterargument,...t.source_urls].join('\n').slice(0,2000),language:p.state.assignment.language,format:t.format});
           approval={proposal_work_id:p.id,index,approved_at:new Date(now()).toISOString()};
         } else assignment=assignmentPayload(kind==='topics'?{topic:'Current topic proposals',direction:b.direction||'',language:b.language,format:'signal'}:b);

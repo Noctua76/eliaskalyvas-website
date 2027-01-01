@@ -5,6 +5,7 @@ import NyraFinalPublication from './NyraFinalPublication.jsx';
 import NyraPresentation from './NyraPresentation.jsx';
 import { callAdmittedStep } from './nyra-workflow.mjs';
 import { topicPreviewImage } from '../../supabase/functions/nyra-api/lib/image-search.mjs';
+import {readerSelectable} from '../../supabase/functions/nyra-api/lib/reader-eligibility.mjs';
 const MODELS=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
 const names={'gpt-6.1-sol':'GPT-6.1 Sol','gpt-6-astra':'GPT-6 Astra','gpt-6-luna':'GPT-6 Luna'};
 const usd=n=>'$'+Number(n||0).toFixed(4);
@@ -59,13 +60,17 @@ function TopicImagePreview({ image, gr, onLookup }) {
 }
 
 export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageLookup}) {
-  const topics=Array.isArray(proposals.topics)?proposals.topics:[];
+  const storedTopics=Array.isArray(proposals.topics)?proposals.topics:[];
+  const readerGuard=true;
+  const retained=storedTopics.map((topic,index)=>({topic,index})).filter(({topic})=>!readerGuard||readerSelectable(topic,proposals.sources));
+  const topics=retained.map(v=>v.topic);
   const r=proposals.recommendation;
-  const recommendation=Number.isInteger(r?.topic_index)&&r.topic_index>=0&&r.topic_index<topics.length&&typeof r.reason==='string'&&r.reason.trim()?r:null;
+  const recommendedIndex=Number.isInteger(r?.topic_index)?retained.findIndex(v=>v.index===r.topic_index):-1;
+  const recommendation=recommendedIndex>=0&&typeof r.reason==='string'&&r.reason.trim()?{...r,topic_index:recommendedIndex}:null;
   // Historical/inconsistent records must never be displayed as fully prioritized.
-  const currentPolicy=proposals.discovery_policy==='nyra-discovery-0.2';
+  const currentPolicy=['nyra-discovery-0.2','nyra-discovery-0.3','nyra-discovery-0.4'].includes(proposals.discovery_policy);
   const empty=currentPolicy&&proposals.status==='empty'&&!topics.length&&!recommendation&&typeof proposals.no_topics_reason==='string'&&proposals.no_topics_reason.trim();
-  const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
+  const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&topics.length===storedTopics.length&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
   const selectable=state==='complete'||state==='partial';
   return <section className="ops-panel" data-proposal-status={state}>
     <h3>{gr?'Προτεινόμενα θέματα':'Proposed topics'}</h3>
@@ -77,36 +82,60 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
       ?(currentPolicy?(gr?`Μερικό αποτέλεσμα: ${topics.length} διαθέσιμα θέματα· υπάρχουν απορρίψεις ή εκκρεμεί αξιόπιστη σύσταση.`:`Partial result: ${topics.length} retained topics; some candidates were rejected or a reliable recommendation is missing.`):(gr?`Μερικό αποτέλεσμα: ${topics.length} από τις 3 έγκυρες προτάσεις.`:`Partial result: ${topics.length} of 3 valid proposals.`))
       :(gr?'Αποτυχία αναζήτησης: καμία έγκυρη πρόταση. Δεν υπάρχει διαθέσιμο θέμα για επιλογή.':'Discovery failed: no valid proposals. No topic is available for selection.')}</p>
     {state==='empty'&&<p>{proposals.no_topics_reason}</p>}
+    {readerGuard&&topics.length<storedTopics.length&&<p role="status">{gr?'Θέματα χωρίς επαρκή τεκμηρίωση πρακτικού αντίκτυπου, με αντιφατική υπόσχεση ή με αρνητική αξιολόγηση θεματικής καταλληλότητας αποκλείστηκαν από επιλογή και σύσταση.':'Topics with insufficient reader-impact evidence, contradictory promises or a negative editorial-fit assessment were excluded from selection and recommendation.'}</p>}
     {currentPolicy&&selectable&&<p>{gr?'Επιλέγονται έως τρία ουσιαστικά θέματα· δεν συμπληρώνεται υποχρεωτικά τριάδα.':'Up to three substantive developments are selected; there is no quota to fill.'}</p>}
+    {selectable&&<p className="nyra-meta">{gr?'Διάβασε τι αλλάζει για τον αναγνώστη πριν επιλέξεις. Το άνοιγμα της προεπισκόπησης δεν ξεκινά συγγραφή ή χρεώσιμη αναζήτηση.':'Read what changes for the reader before choosing. Opening a preview does not start writing or a paid search.'}</p>}
     {!currentPolicy&&state==='partial'&&topics.length<3&&<p>{gr?`Λείπουν ${3-topics.length} έγκυρες προτάσεις από το ζητούμενο σύνολο των τριών.`:`${3-topics.length} valid proposals are missing from the requested set of three.`}</p>}
     {selectable&&!recommendation&&<p role="status">{gr?'Δεν υπάρχει αξιόπιστη συντακτική σύσταση. Τα διαθέσιμα θέματα δεν έχουν προτεραιοποιηθεί.':'No reliable editorial recommendation is available. The retained topics have not been ranked.'}</p>}
     {selectable&&recommendation&&<p><strong>{gr?'Συντακτική πρόταση: ':'Editorial recommendation: '}{topics[recommendation.topic_index].title}</strong> — {recommendation.reason}</p>}
     {proposals.created_at&&<p>{gr?'Έρευνα: ':'Researched: '}{new Date(proposals.created_at).toLocaleString()}</p>}
     {selectable&&<div className="nyra-topic-grid">{topics.map((t,i)=>{
-      const preview=topicPreviewImage(images?.[i]);
+      const originalIndex=retained[i].index,preview=topicPreviewImage(images?.[originalIndex]);
       return <article key={i}>
         <p className="ops-eyebrow">{t.sector} · {t.event_date}</p>
         <h3>{t.title}</h3>
         {images===null ? <p className="nyra-meta">{gr?'Φόρτωση εικόνας…':'Loading image…'}</p>
-          : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(i,file):undefined} />}
-        {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
-        {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
-        {t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}
-        {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
-        {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
-        {t.what_happened&&<p>{t.what_happened}</p>}
-        {t.reader_importance&&<p><strong>{gr?'Για τον αναγνώστη: ':'Why it matters: '}</strong>{t.reader_importance}</p>}
-        {t.publication_date&&<p>{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date} · {t.discovery_window==='30_days'?(gr?'Επέκταση στις 30 ημέρες':'Expanded to 30 days'):(gr?'Τελευταίες 7 ημέρες':'Last 7 days')}</p>}
-        <p><strong>{gr?'Γιατί τώρα: ':'Why now: '}</strong>{t.why_now}</p>
-        <p>{t.central_question}</p>
-        <p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p>
-        <p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p>
-        <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
-        <ul>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul>
-        <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
-        <button disabled={busy} onClick={()=>onSelect(i)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+          : <TopicImagePreview key={preview?.src} image={preview} gr={gr} onLookup={onImageLookup?file=>onImageLookup(originalIndex,file):undefined} />}
+        <details className="nyra-topic-preview" open>
+          <summary>{gr?'Προεπισκόπηση θέματος':'Topic preview'}</summary>
+          <section data-preview-field="reader-impact">
+            <h4>{gr?'Τι σημαίνει για τον αναγνώστη':'What it means for the reader'}</h4>
+            {t.impact_status&&<p className="nyra-meta">{t.impact_status==='current'?(gr?'Τρέχουσα επίδραση':'Current impact'):t.impact_status==='scheduled'?(gr?'Προγραμματισμένη μελλοντική επίδραση':'Scheduled future impact'):t.impact_status==='conditional'?(gr?'Μελλοντική επίδραση / υπό προϋποθέσεις':'Future / conditional impact'):(gr?'Υπό παρακολούθηση':'Under monitoring')}</p>}
+            <p>{t.reader_importance||(gr?'Δεν έχει αποθηκευτεί πρακτικός αντίκτυπος για αυτή την πρόταση.':'No reader impact was saved for this proposal.')}</p>
+          </section>
+          {t.why_significant&&<section data-preview-field="editorial-relevance">
+            <h4>{gr?'Γιατί αξίζει την προσοχή σου':'Why it deserves your attention'}</h4>
+            <p>{t.why_significant}</p>
+          </section>}
+          <section data-preview-field="opening">
+            <h4>{gr?'Προτεινόμενο άνοιγμα':'Proposed opening'}</h4>
+            <p>{t.proposed_opening||(gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα σε αυτή την παλαιότερη πρόταση. Δεν δημιουργείται νέο κείμενο κατά την προεπισκόπηση.':'No proposed opening was saved in this older proposal. Previewing does not generate new text.')}</p>
+          </section>
+          <section data-preview-field="event">
+            <h4>{gr?'Τι συνέβη και γιατί τώρα':'What happened and why now'}</h4>
+            <p>{t.what_happened}</p>
+            <p>{t.why_now}</p>
+            {t.event_date&&<p className="nyra-meta">{gr?'Ημερομηνία εξέλιξης: ':'Event date: '}{t.event_date}</p>}
+            {t.publication_date&&<p className="nyra-meta">{gr?'Ημερομηνία πηγής: ':'Source publication date: '}{t.publication_date}</p>}
+            <ul aria-label={gr?'Βασικές πηγές':'Key sources'}>{t.source_urls.map(url=><li key={url}>{sourceLink({url})}</li>)}</ul>
+          </section>
+          <details className="nyra-topic-reasoning">
+            <summary>{gr?'Συντακτικό σκεπτικό':'Editorial rationale'}</summary>
+            {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
+            {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
+            {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
+            {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
+            <p>{t.central_question}</p>
+            <p><strong>{gr?'Προσωρινή θέση: ':'Provisional thesis: '}</strong>{t.provisional_thesis}</p>
+            <p><strong>{gr?'Οπτική: ':'Angle: '}</strong>{t.original_angle}</p>
+            <p><strong>{gr?'Αντίλογος: ':'Counterargument: '}</strong>{t.counterargument}</p>
+          </details>
+          <p>{t.format==='essay'?'Signal Essay · 1.200–1.800':'Signal · 500–800'}</p>
+          <button disabled={busy} onClick={()=>onSelect(originalIndex)}>{gr?'Εγκρίνω το θέμα — έναρξη συγγραφής με τις επιλεγμένες ρυθμίσεις':'Approve topic — start writing with selected settings'}</button>
+        </details>
       </article>;
     })}</div>}
+    {topics.length<storedTopics.length&&<details className="nyra-topic-excluded"><summary>{gr?'Μη επιλέξιμες αποθηκευμένες προτάσεις':'Ineligible saved proposals'}</summary><p>{gr?'Το ιστορικό παραμένει ανέπαφο. Δεν γίνεται αυτόματη παραγωγή τεκμηρίωσης ή χρεώσιμη επανάληψη.':'History is unchanged. No automatic evidence generation or paid retry is performed.'}</p><ul>{storedTopics.map((t,i)=>!retained.some(v=>v.index===i)&&<li key={i}><strong>{t.title}</strong>{!t.proposed_opening&&<p>{gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα.':'No proposed opening was saved.'}</p>}</li>)}</ul></details>}
     {proposals.rejected?.length>0&&<details><summary>{gr?'Προτάσεις που απορρίφθηκαν':'Rejected candidates'}</summary><ul>{proposals.rejected.map(r=><li key={r.input_index}>{r.title||`${gr?'Πρόταση':'Candidate'} ${r.input_index+1}`} · {r.reason}{r.issues?.length>0&&<ul>{r.issues.map((v,i)=><li key={i}>{v.field} · {v.code}</li>)}</ul>}</li>)}</ul></details>}
     {state==='partial'&&<p>{gr?'Μπορείς να επιλέξεις ένα από τα διατηρημένα θέματα.':'You may select a retained candidate.'}</p>}
     {state!=='complete'&&<p>{gr?'Δεν γίνεται αυτόματη χρεώσιμη επανάληψη. Νέα αναζήτηση απαιτεί χωριστή έγκριση χρεώσιμης ανάθεσης.':'No automatic paid retry is performed. A new search requires separate approval of a paid assignment.'}</p>}
@@ -178,7 +207,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
         <div className="nyra-options"><label>{gr?'Γλώσσα':'Language'}<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="gr">Ελληνικά</option><option value="en">English</option></select></label><label>{gr?'Μορφή':'Format'}<select value={format} onChange={e=>setFormat(e.target.value)}><option value="signal">Signal · 500–800</option><option value="essay">Signal Essay · 1.200–1.800</option></select></label></div>
         <button type="submit" className="ops-button">{gr?'Νέα ανάθεση: έρευνα και προσχέδιο':'New assignment: research and draft'}</button>
         <button type="button" onClick={()=>create('topics')}>{gr?'Πρότεινε έως τρία αξιόλογα θέματα επικαιρότητας':'Suggest up to three worthwhile current topics'}</button>
-        <p>{gr?'Οικονομία · τεχνολογία · AI · επιχειρηματικότητα · επενδύσεις · κοινωνία · πολιτική · εκπαίδευση · εργασία, με ουσιαστική σύνδεση με την τεχνολογία. Η αναζήτηση θεμάτων χρεώνεται.':'Economy · technology · AI · entrepreneurship · investment · society · politics · education · work, with meaningful technology connections. Topic research is paid.'}</p>
+        <p data-editorial-scope>{gr?'Πρώτα τεχνολογία και AI, έπειτα επιχειρήσεις και επαγγελματική ανάπτυξη. Κοινωνικά θέματα μόνο με ουσιαστική σύνδεση με αυτούς τους άξονες. Ευκαιρίες και αρνητικές επιπτώσεις, από την Ελλάδα και το εξωτερικό, με συγκεκριμένη αξία για τον αναγνώστη. Η αναζήτηση θεμάτων χρεώνεται.':'Technology and AI first, then business and professional development. Social stories require a substantive connection to these areas. Opportunities and negative impacts, from Greece and abroad, with concrete reader value. Topic research is paid.'}</p>
       </fieldset></form>
       {error&&<p role="alert" className="ops-error">{error}</p>}
       {busy&&<p role="status">{cooldown?(gr?`Αναμονή έως ${cooldown} δευτερόλεπτα πριν από το επόμενο στάδιο, χωρίς νέα χρέωση.`:`Waiting up to ${cooldown} seconds before the next stage; no new charge.`):(phaseNames[work?.state.stage]|| (gr?'Φόρτωση…':'Loading…'))+'…'} <button onClick={()=>{stop.current=true;}}>{gr?'Παύση μετά το τρέχον στάδιο':'Pause after this stage'}</button></p>}
@@ -188,7 +217,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
       <label>{gr?'Εισαγωγή παλαιών προσχεδίων (JSON)':'Import earlier drafts (JSON)'}<input type="file" accept="application/json,.json" disabled={busy} onChange={importHistory} /></label>
       <ul>{history.map(h=><li key={h.id}><button disabled={busy} onClick={()=>open(h.id)}>{h.title}</button> · {new Date(h.created_at).toLocaleString(gr?'el-GR':'en-GB')} · {names[h.model]} · {usd(h.spent)}</li>)}</ul>
     </div>
-    {work&&<div className="ops-panel"><h3>{work.title}</h3><p role="status">{work.kind==='topics'&&work.state.stage==='selection'&&!(work.state.proposals?.topics||[]).length?(work.state.proposals?.status==='empty'?(gr?'Δεν βρέθηκαν κατάλληλα θέματα':'No suitable topics found'):(gr?'Καμία έγκυρη πρόταση':'No valid proposals')):phaseNames[work.state.stage]} · {names[work.model]} · {gr?'Υπολογισμένο / δεσμευμένο':'Accounted / reserved'} {usd(work.spent)} / {usd(work.budget)}</p>
+    {work&&<div className="ops-panel"><h3>{work.title}</h3><p role="status">{work.kind==='topics'&&work.state.stage==='selection'&&!(work.state.proposals?.topics||[]).some(t=>readerSelectable(t,work.state.proposals.sources))?(work.state.proposals?.status==='empty'?(gr?'Δεν βρέθηκαν κατάλληλα θέματα':'No suitable topics found'):(gr?'Καμία έγκυρη πρόταση':'No valid proposals')):phaseNames[work.state.stage]} · {names[work.model]} · {gr?'Υπολογισμένο / δεσμευμένο':'Accounted / reserved'} {usd(work.spent)} / {usd(work.budget)}</p>
       <p>{gr?'Εκτίμηση επόμενου σταδίου: ':'Next stage estimate: '}{usd(work.next_estimate)}</p>
       {work.state.imported&&<p>{gr?'Εισαγόμενο ιστορικό. Τα παλιά ποσά και οι αξιολογήσεις δεν πιστοποιούνται από τη νέα καταγραφή. Για νέα επεξεργασία ξεκίνησε ανάθεση με το ίδιο θέμα.':'Imported history. Earlier charges and reviews are not verified by the new ledger. Start a new assignment with the same topic to continue.'}</p>}
       <div className="nyra-actions"><button disabled={busy} onClick={()=>saveSettings(false)}>{gr?'Εφαρμογή μοντέλου και προϋπολογισμού σε αυτή την εργασία':'Apply model and budget to this work'}</button>
