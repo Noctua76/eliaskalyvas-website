@@ -12,6 +12,20 @@ import {meeting,falseAvailability,directImpact,eligibilitySources,eligibilityDat
 import {parkingBorrowed,parkingMixedSource,openedTraining,generalClaimCases,sourceFor} from './fixtures/nyra-claim-cases.mjs';
 import {fieldFailures,fieldParaphrases} from './fixtures/nyra-card-field-cases.mjs';
 import {quantifiedFailures,quantifiedParaphrases} from './fixtures/nyra-quantified-cases.mjs';
+import {outsideScope,scopeSources,scopeData} from './fixtures/nyra-editorial-scope.mjs';
+test('negative editorial scope is rejected on direct selection before an article row or provider request exists',async()=>{
+ const s=await setup([],{now:()=>Date.parse('2026-12-30T12:00:00Z')});try{
+  const work=await s.create({kind:'topics'}),baseState=work.state;
+  for(const topic of outsideScope)for(const policy of [undefined,'nyra-discovery-0.3','nyra-discovery-0.4']){
+   const state={...baseState,stage:'selection',proposals:{...scopeData([topic]),status:'complete',discovery_policy:policy,sources:scopeSources([topic])}};
+   await s.pg.query('update nyra_work set state=$1 where id=$2',[state,work.id]);
+   const before=(await s.call('/work/'+work.id)).data;
+   assert.equal((await s.create({selected_from:work.id,selected_index:0})).error,'INVALID_SELECTION');
+   assert.equal((await s.pg.query("select count(*)::int as n from nyra_work where kind='article'")).rows[0].n,0);assert.equal(s.requests.length,0);
+   const after=(await s.call('/work/'+work.id)).data;assert.deepEqual(after.state,before.state);assert.deepEqual(after.steps,before.steps);assert.equal(after.spent,before.spent);
+  }
+ }finally{await s.pg.close();}
+});
 const owner='dad84105-d898-4194-bbe1-721a2636e543', other='cad84105-d898-4194-bbe1-721a2636e543';
 const source='https://arxiv.org/abs/2207.05221';
 const token='header.'+Buffer.from(JSON.stringify({aal:'aal2'})).toString('base64url')+'.signature';

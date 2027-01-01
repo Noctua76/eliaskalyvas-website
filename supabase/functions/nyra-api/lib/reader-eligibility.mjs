@@ -1,7 +1,7 @@
 import {sourceIndex,sourceURLKey} from './source-url.mjs';
 import {quantitativeIssues,maskQuantities} from './claim-quantities.mjs';
 
-export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.4';
+export const READER_ELIGIBILITY_POLICY='nyra-reader-eligibility-0.5';
 const fold=s=>(typeof s==='string'?s:'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/gu,' ').trim();
 const issue=(field,code)=>({field,code});
 
@@ -182,6 +182,10 @@ function cardFieldIssues(t,witness){
 
 export function readerEligibilityIssues(topic,sources,{now=Date.now()}={}){
  const t=topic||{},allowed=sourceIndex(Array.isArray(sources)?sources:[]),issues=[];
+ // A recorded negative editorial fit cannot be resurrected by a saved card or
+ // a direct selection request. Positive fit remains an editorial judgment,
+ // never proof of facts or a substitute for the source checks below.
+ if(t.editorial_checks?.signals_fit===false)issues.push(issue('editorial_checks.signals_fit','EDITORIAL_SCOPE_NOT_MET'));
  const c=t.reader_claim;
  if(!['current','scheduled','conditional'].includes(t.impact_status))issues.push(issue('impact_status',t.impact_status==='monitor'?'MONITOR_ONLY':'INVALID_VALUE'));
  if(['current','scheduled'].includes(t.impact_status)&&t.impact_condition!==null)issues.push(issue('impact_status','CONDITIONAL_IMPACT_CANNOT_BE_CURRENT'));

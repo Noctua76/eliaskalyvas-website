@@ -10,7 +10,7 @@ const data=topics=>({topics:structuredClone(topics),recommendation:{topic_index:
 const assess=d=>assessProposals(d,sources,{now});
 const validate=new Ajv({allErrors:true}).compile(PROPOSAL_SCHEMA);
 test('reader-first schema persists the Claude angle, a non-tech topic, and a conditional effect without padding',()=>{
- assert.equal(DISCOVERY_POLICY,'nyra-discovery-0.3');
+ assert.equal(DISCOVERY_POLICY,'nyra-discovery-0.4');
  for(const count of [0,1,2,3]){
   const d=data(readerTopics.slice(0,count)),before=JSON.stringify(d);assert(validate(d),JSON.stringify(validate.errors));
   const r=assess(d);assert.equal(r.status,count?'complete':'empty');assert.equal(r.topics.length,count);assert.equal(JSON.stringify(d),before);

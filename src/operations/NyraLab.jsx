@@ -68,7 +68,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
   const recommendedIndex=Number.isInteger(r?.topic_index)?retained.findIndex(v=>v.index===r.topic_index):-1;
   const recommendation=recommendedIndex>=0&&typeof r.reason==='string'&&r.reason.trim()?{...r,topic_index:recommendedIndex}:null;
   // Historical/inconsistent records must never be displayed as fully prioritized.
-  const currentPolicy=['nyra-discovery-0.2','nyra-discovery-0.3'].includes(proposals.discovery_policy);
+  const currentPolicy=['nyra-discovery-0.2','nyra-discovery-0.3','nyra-discovery-0.4'].includes(proposals.discovery_policy);
   const empty=currentPolicy&&proposals.status==='empty'&&!topics.length&&!recommendation&&typeof proposals.no_topics_reason==='string'&&proposals.no_topics_reason.trim();
   const state=empty?'empty':!topics.length?'failed':proposals.status==='complete'&&topics.length===storedTopics.length&&(currentPolicy?topics.length<=3:topics.length===3)&&recommendation?'complete':'partial';
   const selectable=state==='complete'||state==='partial';
@@ -82,7 +82,7 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
       ?(currentPolicy?(gr?`Μερικό αποτέλεσμα: ${topics.length} διαθέσιμα θέματα· υπάρχουν απορρίψεις ή εκκρεμεί αξιόπιστη σύσταση.`:`Partial result: ${topics.length} retained topics; some candidates were rejected or a reliable recommendation is missing.`):(gr?`Μερικό αποτέλεσμα: ${topics.length} από τις 3 έγκυρες προτάσεις.`:`Partial result: ${topics.length} of 3 valid proposals.`))
       :(gr?'Αποτυχία αναζήτησης: καμία έγκυρη πρόταση. Δεν υπάρχει διαθέσιμο θέμα για επιλογή.':'Discovery failed: no valid proposals. No topic is available for selection.')}</p>
     {state==='empty'&&<p>{proposals.no_topics_reason}</p>}
-    {readerGuard&&topics.length<storedTopics.length&&<p role="status">{gr?'Θέματα χωρίς επαρκή τεκμηρίωση πρακτικού αντίκτυπου ή με αντιφατική υπόσχεση αποκλείστηκαν από επιλογή και σύσταση.':'Topics with insufficient reader-impact evidence or contradictory promises were excluded from selection and recommendation.'}</p>}
+    {readerGuard&&topics.length<storedTopics.length&&<p role="status">{gr?'Θέματα χωρίς επαρκή τεκμηρίωση πρακτικού αντίκτυπου, με αντιφατική υπόσχεση ή με αρνητική αξιολόγηση θεματικής καταλληλότητας αποκλείστηκαν από επιλογή και σύσταση.':'Topics with insufficient reader-impact evidence, contradictory promises or a negative editorial-fit assessment were excluded from selection and recommendation.'}</p>}
     {currentPolicy&&selectable&&<p>{gr?'Επιλέγονται έως τρία ουσιαστικά θέματα· δεν συμπληρώνεται υποχρεωτικά τριάδα.':'Up to three substantive developments are selected; there is no quota to fill.'}</p>}
     {selectable&&<p className="nyra-meta">{gr?'Διάβασε τι αλλάζει για τον αναγνώστη πριν επιλέξεις. Το άνοιγμα της προεπισκόπησης δεν ξεκινά συγγραφή ή χρεώσιμη αναζήτηση.':'Read what changes for the reader before choosing. Opening a preview does not start writing or a paid search.'}</p>}
     {!currentPolicy&&state==='partial'&&topics.length<3&&<p>{gr?`Λείπουν ${3-topics.length} έγκυρες προτάσεις από το ζητούμενο σύνολο των τριών.`:`${3-topics.length} valid proposals are missing from the requested set of three.`}</p>}
@@ -103,6 +103,10 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
             {t.impact_status&&<p className="nyra-meta">{t.impact_status==='current'?(gr?'Τρέχουσα επίδραση':'Current impact'):t.impact_status==='scheduled'?(gr?'Προγραμματισμένη μελλοντική επίδραση':'Scheduled future impact'):t.impact_status==='conditional'?(gr?'Μελλοντική επίδραση / υπό προϋποθέσεις':'Future / conditional impact'):(gr?'Υπό παρακολούθηση':'Under monitoring')}</p>}
             <p>{t.reader_importance||(gr?'Δεν έχει αποθηκευτεί πρακτικός αντίκτυπος για αυτή την πρόταση.':'No reader impact was saved for this proposal.')}</p>
           </section>
+          {t.why_significant&&<section data-preview-field="editorial-relevance">
+            <h4>{gr?'Γιατί αξίζει την προσοχή σου':'Why it deserves your attention'}</h4>
+            <p>{t.why_significant}</p>
+          </section>}
           <section data-preview-field="opening">
             <h4>{gr?'Προτεινόμενο άνοιγμα':'Proposed opening'}</h4>
             <p>{t.proposed_opening||(gr?'Δεν έχει αποθηκευτεί προτεινόμενο άνοιγμα σε αυτή την παλαιότερη πρόταση. Δεν δημιουργείται νέο κείμενο κατά την προεπισκόπηση.':'No proposed opening was saved in this older proposal. Previewing does not generate new text.')}</p>
@@ -119,7 +123,6 @@ export function TopicProposalResults({proposals,gr,busy,onSelect,images,onImageL
             <summary>{gr?'Συντακτικό σκεπτικό':'Editorial rationale'}</summary>
             {t.alternative_title&&<p><strong>{gr?'Εναλλακτικός τίτλος: ':'Alternative headline: '}</strong>{t.alternative_title}</p>}
             {t.headline_rationale&&<p><strong>{gr?'Αξία τίτλου: ':'Headline value: '}</strong>{t.headline_rationale}</p>}
-            {t.why_significant&&<p><strong>{gr?'Σημαντική εξέλιξη: ':'Why this development matters: '}</strong>{t.why_significant}</p>}
             {t.who_affected&&<p><strong>{gr?'Ποιους αφορά: ':'Who is affected: '}</strong>{t.who_affected}</p>}
             {t.ongoing_relevance&&<p>{t.ongoing_relevance}</p>}
             <p>{t.central_question}</p>
@@ -204,7 +207,7 @@ export default function NyraLab({lang,token,onUnauthorized}) {
         <div className="nyra-options"><label>{gr?'Γλώσσα':'Language'}<select value={language} onChange={e=>setLanguage(e.target.value)}><option value="gr">Ελληνικά</option><option value="en">English</option></select></label><label>{gr?'Μορφή':'Format'}<select value={format} onChange={e=>setFormat(e.target.value)}><option value="signal">Signal · 500–800</option><option value="essay">Signal Essay · 1.200–1.800</option></select></label></div>
         <button type="submit" className="ops-button">{gr?'Νέα ανάθεση: έρευνα και προσχέδιο':'New assignment: research and draft'}</button>
         <button type="button" onClick={()=>create('topics')}>{gr?'Πρότεινε έως τρία αξιόλογα θέματα επικαιρότητας':'Suggest up to three worthwhile current topics'}</button>
-        <p>{gr?'Οικονομία · τεχνολογία · AI · επιχειρηματικότητα · επενδύσεις · κοινωνία · πολιτική · εκπαίδευση · εργασία, με ουσιαστική σύνδεση με την τεχνολογία. Η αναζήτηση θεμάτων χρεώνεται.':'Economy · technology · AI · entrepreneurship · investment · society · politics · education · work, with meaningful technology connections. Topic research is paid.'}</p>
+        <p data-editorial-scope>{gr?'Πρώτα τεχνολογία και AI, έπειτα επιχειρήσεις και επαγγελματική ανάπτυξη. Κοινωνικά θέματα μόνο με ουσιαστική σύνδεση με αυτούς τους άξονες. Ευκαιρίες και αρνητικές επιπτώσεις, από την Ελλάδα και το εξωτερικό, με συγκεκριμένη αξία για τον αναγνώστη. Η αναζήτηση θεμάτων χρεώνεται.':'Technology and AI first, then business and professional development. Social stories require a substantive connection to these areas. Opportunities and negative impacts, from Greece and abroad, with concrete reader value. Topic research is paid.'}</p>
       </fieldset></form>
       {error&&<p role="alert" className="ops-error">{error}</p>}
       {busy&&<p role="status">{cooldown?(gr?`Αναμονή έως ${cooldown} δευτερόλεπτα πριν από το επόμενο στάδιο, χωρίς νέα χρέωση.`:`Waiting up to ${cooldown} seconds before the next stage; no new charge.`):(phaseNames[work?.state.stage]|| (gr?'Φόρτωση…':'Loading…'))+'…'} <button onClick={()=>{stop.current=true;}}>{gr?'Παύση μετά το τρέχον στάδιο':'Pause after this stage'}</button></p>}

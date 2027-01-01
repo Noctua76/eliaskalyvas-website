@@ -14,7 +14,36 @@ import {meeting,falseAvailability,directImpact,conditionalImpact,eligibilitySour
 import {assessProposals} from '../supabase/functions/nyra-api/lib/proposals.mjs';
 import {fieldFailures,fieldParaphrases} from './fixtures/nyra-card-field-cases.mjs';
 import {quantifiedFailures,quantifiedParaphrases} from './fixtures/nyra-quantified-cases.mjs';
+import {scopeExamples,outsideScope,scopeSources,scopeData} from './fixtures/nyra-editorial-scope.mjs';
 const require=createRequire(import.meta.url);
+for(const gr of [true,false])test(`thematic relevance is visible before selection and survives local preview reopening (${gr?'GR':'EN'})`,async()=>mounted(async({render,dom})=>{
+ for(const t of scopeExamples){
+  const proposals={...scopeData([t]),status:'complete',discovery_policy:'nyra-discovery-0.4',editorial_scope_policy:'nyra-editorial-scope-0.1',sources:scopeSources([t])},before=JSON.stringify(proposals);
+  await render({proposals,gr,busy:false,onSelect:()=>assert.fail('Writing forbidden'),images:[]});
+  const card=document.querySelector('.nyra-topic-grid>article'),preview=card.querySelector('.nyra-topic-preview'),relevance=card.querySelector('[data-preview-field=editorial-relevance]');
+  assert(relevance.textContent.includes(t.why_significant));assert(relevance.compareDocumentPosition(card.querySelector('button'))&dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert(card.querySelector('[data-preview-field=reader-impact]').textContent.includes(t.reader_importance));assert(card.querySelector('[data-preview-field=opening]').textContent.includes(t.proposed_opening));
+  assert.equal(document.querySelector('[data-proposal-status]').dataset.proposalStatus,'complete');
+  await act(async()=>preview.querySelector(':scope>summary').click());assert.equal(preview.open,false);
+  await act(async()=>preview.querySelector(':scope>summary').click());assert.equal(preview.open,true);assert(relevance.textContent.includes(t.why_significant));assert.equal(JSON.stringify(proposals),before);
+ }
+}));
+test('out-of-scope stored verdicts cannot be recommended or selected even with valid source evidence',async()=>mounted(async({render})=>{
+ for(const t of outsideScope){
+  const proposals={...scopeData([t,scopeExamples[0]],0),status:'complete',discovery_policy:'nyra-discovery-0.4',sources:scopeSources([t,scopeExamples[0]])},before=JSON.stringify(proposals);
+  await render({proposals,gr:true,busy:false,onSelect:()=>assert.fail('No article'),images:[]});
+  const cards=[...document.querySelectorAll('.nyra-topic-grid>article')];assert.equal(cards.length,1);assert.equal(cards[0].querySelector('h3').textContent,scopeExamples[0].title);
+  assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,1);assert(!document.body.textContent.includes('Συντακτική πρόταση:'));assert.equal(JSON.stringify(proposals),before);
+  await render({proposals:{...proposals,topics:[t]},gr:true,busy:false,onSelect:()=>assert.fail('No article'),images:[]});assert.equal(document.querySelectorAll('.nyra-topic-grid button').length,0);
+ }
+}));
+test('the discovery form describes the approved subject hierarchy in both languages without starting a request',async()=>{
+ for(const lang of ['el','en'])await mounted(async({render})=>{
+  await render({lang,token:async()=>'synthetic',onUnauthorized:()=>{}},Lab);
+  const text=document.querySelector('[data-editorial-scope]').textContent;
+  for(const phrase of lang==='el'?['Πρώτα τεχνολογία','επαγγελματική ανάπτυξη','Κοινωνικά θέματα μόνο','Ευκαιρίες και αρνητικές επιπτώσεις','Ελλάδα και το εξωτερικό']:['Technology and AI first','professional development','Social stories require','Opportunities and negative impacts','Greece and abroad'])assert(text.includes(phrase),phrase);
+ },async(url,init)=>{assert.equal(init.method,'GET');if(url.endsWith('/status'))return Response.json({});if(url.endsWith('/work'))return Response.json({work:[]});throw Error('UNEXPECTED_NETWORK_TARGET');});
+});
 test('numeric/date/why-now contradictions cannot be recommended or selected; grounded paraphrases retain preview actions',async()=>mounted(async({render})=>{
  for(const {topic,sources}of quantifiedFailures){
   const raw={...eligibilityData([topic],0),status:'complete',sources},before=JSON.stringify(raw);
